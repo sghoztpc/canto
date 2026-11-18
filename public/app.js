@@ -8,6 +8,7 @@ import { usageBubble, usagePanel } from './usage-view.js';
 import { contextFill } from './pace.js';
 import { countChanges, diffLines, fileChanges, hunks } from './diff.js';
 import { startTeamClock, teamCard } from './teamcard.js';
+import { renderJob } from './jobcard.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => {
@@ -22,6 +23,13 @@ const themeById = Object.fromEntries(themes.map((t) => [t.id, t]));
 const state = { providers: [], chats: [], chat: null, streaming: null, polling: null, pickerIndex: 0, pickerRevert: null, slashIndex: 0, settings: {}, selection: {}, dataFolder: '', connectors: [], plugins: [], learner: [], pending: [], projects: [], tasks: [] };
 
 const wall = new Wallpaper($('wallpaper'), { fps: 30 });
+
+// The job strip above the thread: shown while the open chat has a job checklist.
+function refreshJob() {
+  const id = state.chat?.id;
+  if (!id) { renderJob($('job-strip'), null); return; }
+  api(`chats/${id}/job`).then(({ job }) => { if (state.chat?.id === id) renderJob($('job-strip'), job); }).catch(() => {});
+}
 
 // ---------------------------------------------------------------- api
 
@@ -1212,6 +1220,7 @@ async function send({ text, display = null, skill = null, retry = false, files =
     } else if (event.type === 'tool_result') {
       const part = parts.find((p) => p.id === event.id);
       if (part) Object.assign(part, { status: event.status, result: event.result, ...(event.change ? { change: event.change } : {}) });
+      if (part?.name === 'job') refreshJob();
       const card = box.querySelector(`.tool[data-id="${event.id}"]`);
       if (card && event.change) card.querySelector('.detail').append(changeLink(event.change));
       refreshPanel();
@@ -1727,6 +1736,7 @@ async function openChat(id) {
   renderThread();
   state.liveParts = null;
   refreshPanel();
+  refreshJob();
   if (innerWidth <= 800) setSidebarClosed(true);
 }
 
