@@ -24,11 +24,16 @@ const state = { providers: [], chats: [], chat: null, streaming: null, polling: 
 
 const wall = new Wallpaper($('wallpaper'), { fps: 30 });
 
+// The "Approve plan" button: sets the job to approved. The work starts with the next message.
+function approveJobPlan(id) {
+  api(`chats/${id}/job/approve`, { method: 'POST' }).catch((err) => showError(err.message)).finally(refreshJob);
+}
+
 // The job strip above the thread: shown while the open chat has a job checklist.
 function refreshJob() {
   const id = state.chat?.id;
   if (!id) { renderJob($('job-strip'), null); return; }
-  api(`chats/${id}/job`).then(({ job }) => { if (state.chat?.id === id) renderJob($('job-strip'), job); }).catch(() => {});
+  api(`chats/${id}/job`).then(({ job }) => { if (state.chat?.id === id) renderJob($('job-strip'), job, { onApprove: () => approveJobPlan(id) }); }).catch(() => {});
 }
 
 // ---------------------------------------------------------------- api
@@ -1262,6 +1267,7 @@ async function send({ text, display = null, skill = null, retry = false, files =
       }
     } else if (event.type === 'notice') {
       notice = event.text;
+      refreshJob(); // A big request may have just started a job.
     } else if (event.type === 'retext') {
       // The server turned a tool call written as text into a real call; drop it from view.
       if (textPart) { textPart.text = event.text; shown = Math.min(shown, event.text.length); paint(); }
@@ -1343,6 +1349,7 @@ async function send({ text, display = null, skill = null, retry = false, files =
   if (entry) { entry.updated = chat.updated; entry.busy = false; }
   renderSidebar();
   refreshChatList();
+  refreshJob(); // The job's state may have changed during the reply.
   loadUsage().catch(() => {}); // The reply may have reported new limits.
   $('input').focus();
 }
