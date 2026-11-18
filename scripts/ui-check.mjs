@@ -1,0 +1,173 @@
+// Layout check (an idea from Pygg's ui-check): opens every Canto screen at several window sizes,
+// from full screen down to a narrow komorebi tile, and reports what does not fit:
+//   - the page scrolls sideways
+//   - text squeezed into a thin, tall column (as the Models settings once did)
+//   - visible things cut off by the window's right or bottom edge
+// It only reads the page. Run it with Canto running:  node scripts/ui-check.mjs
+// It uses the Playwright that the browser connector installed (override with PLAYWRIGHT_CORE).
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+
+const require = createRequire(import.meta.url);
+const CORE = process.env.PLAYWRIGHT_CORE
+  ?? path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'), 'pi-node', 'current', 'node_modules', '@playwright', 'mcp', 'node_modules', 'playwright-core');
+const { chromium } = require(CORE);
+const URL = process.env.CANTO_URL ?? 'http://127.0.0.1:4517/';
+
+export const SIZES = [
+  { name: 'full', width: 1440, height: 900 },
+  { name: 'laptop', width: 1024, height: 700 },
+  { name: 'tile', width: 948, height: 510 },
+  { name: 'narrow tile', width: 640, height: 520 },
+  { name: 'tall strip', width: 480, height: 820 },
+];
+
+// A team run as the server stores it, to draw the Team card without running a team. Four lanes in
+// four states, a long title and a long model name, and a hand-on.
+const now = Date.now();
+export const TEAM_FIXTURE = {
+  t: 'team', lead: 'claude:claude-opus-5-5', job: 'research',
+  parts: [
+    { title: 'Current price of Raspberry Pi 5 8GB', task: 'Find the current price of the Raspberry Pi 5 8GB at two shops.', model: 'api-groq:openai/gpt-oss-120b', status: 'done', startedAt: now - 41_000, endedAt: now - 9_000, handoffs: [],
+      transcript: [{ role: 'tool', tool: 'mcp__web-search__search', args: { query: 'Raspberry Pi 5 8GB price' }, status: 'ok', result: 'Result one: $80. Result two: $85.' }, { role: 'tool', tool: 'mcp__web-search__fetch_content', args: { url: 'https://example.com/a-very-long-address/that/goes/on/and/on/and/on/for/a/while' }, status: 'ok', result: 'Page text '.repeat(60) }, { role: 'assistant', text: 'Pi 5 8GB costs about $80.' }], report: 'The Pi 5 8GB costs about **$80** at the main shops.' },
+    { title: 'Current price of Orange Pi 5 8GB', task: 'Find the price.', model: 'api-kilo:kilo-auto/free', status: 'working', startedAt: now - 12_000, endedAt: null, handoffs: [],
+      transcript: [{ role: 'tool', tool: 'mcp__web-search__search', args: { query: 'Orange Pi 5 8GB price' }, status: 'ok', result: 'Result.' }], report: '' },
+    { title: 'Which has better community support, with a long title that has to be cut', task: 'Compare forums and docs.', model: 'omniroute:auto', status: 'handed-on', startedAt: now - 70_000, endedAt: null, handoffs: ['api-deepseek:deepseek-flash'],
+      transcript: [{ role: 'note', text: 'omniroute:auto stopped (rate limited). Handed on to api-deepseek:deepseek-flash.' }], report: '' },
+    { title: 'Shipping times', task: 'Find shipping times.', model: 'api-llm7:gpt-oss:20b', status: 'failed', startedAt: now - 190_000, endedAt: now - 10_000, handoffs: [],
+      transcript: [{ role: 'note', text: 'It took longer than 3 minutes, so the lead goes on without it.' }], report: '' },
+  ],
+};
+
+// Each screen: how to open it from a fresh page. All read-only clicks.
+const SETTINGS = ['General', 'Appearance', 'Models', 'Usage', 'Tools', 'About'];
+const SCREENS = [
+  { name: 'main', open: async () => {} },
+  { name: 'usage panel', open: async (p) => { await p.locator('#usage-bubble').dispatchEvent('pointerenter', { pointerType: 'mouse' }); } },
+  { name: 'model menu', open: async (p) => { await p.locator('#model-button').click(); } },
+  { name: 'side chat', open: async (p) => { await p.evaluate(() => document.getElementById('side-button').click()); await p.locator('.side-input').waitFor(); } },
+  // The Team card, drawn from a stored team run (TEAM_FIXTURE) with two lanes opened.
+  { name: 'team card', open: async (p) => {
+    await p.evaluate(async (fixture) => {
+      const { teamCard } = await import('./teamcard.js');
+      const box = document.createElement('div');
+      box.className = 'msg assistant';
+      const card = teamCard(fixture);
+      box.append(card);
+      document.getElementById('thread').append(box);
+      card.querySelector('.team-lane[data-i="0"]').click();
+      card.querySelector('.team-lane[data-i="2"]').click();
+      card.querySelector('.team-call')?.setAttribute('open', '');
+    }, TEAM_FIXTURE);
+    await p.locator('.team-thread').first().waitFor();
+  } },
+  // A real terminal starts here, and ends when the page closes.
+  { name: 'terminal', open: async (p) => { await p.evaluate(() => document.getElementById('terminal-button').click()); await p.locator('.term-screen .xterm-screen').waitFor(); await p.waitForTimeout(1500); } },
+  ...SETTINGS.map((section) => ({
+    name: `settings: ${section}`,
+    open: async (p) => {
+      await p.evaluate(() => document.getElementById('open-settings')?.click());
+      await p.locator('.set-tab', { hasText: section }).first().click();
+      // Open every collapsed part, so what is inside is checked too.
+      await p.evaluate(() => document.querySelectorAll('#settings details:not([open])').forEach((d) => { d.open = true; }));
+    },
+  })),
+];
+
+// Runs in the page: the problems on screen now.
+function findProblems() {
+  const out = [];
+  const W = innerWidth, H = innerHeight;
+  const root = document.scrollingElement;
+  if (root.scrollWidth > W + 1) out.push(`the page scrolls sideways (${root.scrollWidth}px wide in a ${W}px window)`);
+  const label = (el) => {
+    const id = el.id ? `#${el.id}` : '';
+    const cls = typeof el.className === 'string' && el.className.trim() ? `.${el.className.trim().split(/\s+/)[0]}` : '';
+    const text = (el.innerText || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    return `${el.tagName.toLowerCase()}${id}${cls}${text ? ` "${text}"` : ''}`;
+  };
+  const visible = (el) => {
+    const s = getComputedStyle(el);
+    if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    // Inside a box that clips (a closed drawer, a collapsed panel), it shows only where the box is.
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      const ps = getComputedStyle(p);
+      if (ps.overflow === 'visible' && ps.overflowX === 'visible' && ps.overflowY === 'visible') continue;
+      const b = p.getBoundingClientRect();
+      if (b.width < 1 || b.height < 1 || r.bottom <= b.top || r.top >= b.bottom || r.right <= b.left || r.left >= b.right) return false;
+    }
+    return true;
+  };
+  // Inside something that scrolls on purpose (a table wrapper, a code block, a list), overflow is fine.
+  const inScroller = (el) => {
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      const s = getComputedStyle(p);
+      if (/(auto|scroll)/.test(s.overflowX + s.overflowY) || s.overflow === 'hidden') return p;
+    }
+    return null;
+  };
+  const seen = new Set();
+  for (const el of document.querySelectorAll('body *')) {
+    if (!visible(el) || el.closest('svg, canvas, #wallpaper, .wallpaper, [aria-hidden="true"]')) continue;
+    const r = el.getBoundingClientRect();
+    const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 25);
+    // Squeezed text: a block of its own text that is very thin and very tall.
+    if (own) {
+      const lh = parseFloat(getComputedStyle(el).lineHeight) || 18;
+      if (r.width < 130 && r.height > lh * 7) {
+        const key = `squeeze ${label(el)}`;
+        if (!seen.has(key)) { seen.add(key); out.push(`text squeezed into a ${Math.round(r.width)}px column, ${Math.round(r.height / lh)} lines tall: ${label(el)}`); }
+      }
+    }
+    // Cut off by the window edge, unless it sits in something that scrolls or clips on purpose.
+    const leaf = el.children.length === 0 || own || el.matches('button, input, select, a, [role="menuitem"]');
+    if (leaf && (r.right > W + 2 || (r.bottom > H + 2 && r.top < H))) {
+      const box = inScroller(el);
+      const clipped = box && (() => { const b = box.getBoundingClientRect(); return b.right <= W + 2 && b.bottom <= H + 2; })();
+      if (!clipped) {
+        const key = `cut ${label(el)}`;
+        if (!seen.has(key)) { seen.add(key); out.push(`cut off at the window ${r.right > W + 2 ? 'right' : 'bottom'} edge: ${label(el)}`); }
+      }
+    }
+  }
+  return out;
+}
+
+const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+const report = [];
+try {
+  for (const size of SIZES) {
+    const page = await browser.newPage({ viewport: { width: size.width, height: size.height } });
+    page.setDefaultTimeout(5000); // A screen that cannot be opened is reported, not waited on.
+    for (const screen of SCREENS) {
+      await page.goto(URL, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#composer', { timeout: 15_000 });
+      await page.waitForTimeout(400);
+      let problems;
+      try {
+        await screen.open(page);
+        await page.waitForTimeout(500);
+        problems = await page.evaluate(findProblems);
+      } catch (err) {
+        problems = [`could not open this screen: ${err.message.split('\n')[0].slice(0, 120)}`];
+      }
+      report.push({ size: `${size.name} ${size.width}x${size.height}`, screen: screen.name, problems });
+    }
+    await page.close();
+  }
+} finally {
+  await browser.close();
+}
+
+let count = 0;
+for (const r of report) {
+  if (!r.problems.length) continue;
+  count += r.problems.length;
+  console.log(`\n${r.size} · ${r.screen}`);
+  for (const p of r.problems) console.log(`  - ${p}`);
+}
+console.log(`\n${report.length} screens checked at ${SIZES.length} sizes: ${count ? `${count} problems` : 'no problems'}.`);
+process.exit(count ? 1 : 0);

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Canto</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/canto.ico">
+  <meta name="theme-color" content="#181825">
+  <meta name="color-scheme" content="only dark">
+  <meta name="darkreader-lock">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-ui="dark">
+  <canvas id="wallpaper" aria-hidden="true"></canvas>
+  <canvas id="reveal-ring" aria-hidden="true"></canvas>
+
+  <div id="app">
+    <aside id="sidebar" aria-label="Chats">
+      <div class="side-head">
+        <span class="wordmark">Canto</span>
+        <button id="close-sidebar" type="button" class="icon" title="Close sidebar" aria-label="Close sidebar">
+          <svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6.5 3v10"/></svg>
+        </button>
+      </div>
+      <nav id="side-nav" aria-label="Main">
+        <button type="button" id="new-chat" class="nav-row"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>New</button>
+        <button type="button" id="nav-search" class="nav-row" title="Ctrl+K"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>Search</button>
+        <button type="button" id="nav-projects" class="nav-row"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 3h7M3.5 5.5h9M3 8h10v4.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg>Projects</button>
+        <div class="nav-pair">
+          <button type="button" id="nav-artifacts" class="nav-row"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="4.5" width="8" height="9" rx="1.5"/><path d="M5.5 2.5h6a2 2 0 0 1 2 2v7"/></svg>Artifacts</button>
+          <button type="button" id="nav-artifact-new" class="icon" title="New artifact" aria-label="New artifact"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+        </div>
+        <button type="button" id="nav-scheduled" class="nav-row"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8V8l2.2 1.4"/></svg>Scheduled<span id="scheduled-badge" hidden></span></button>
+      </nav>
+      <nav id="chat-list" aria-label="Chats"></nav>
+      <div class="side-foot">
+        <button type="button" id="open-settings">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4"/></svg>
+          Settings
+        </button>
+        <button type="button" id="theme-button" class="icon" title="Wallpaper" aria-label="Wallpaper" aria-expanded="false" aria-controls="picker-wrap"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11M8 5.2l3.8-1.6M8 8l5.2-1M8 10.8l4 1.2"/></svg></button>
+      </div>
+      <div id="side-resize" class="resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" title="Drag to resize. Double-click to reset."></div>
+    </aside>
+
+    <main id="main">
+      <header id="titlebar">
+        <button id="open-sidebar" type="button" class="icon" title="Open sidebar" aria-label="Open sidebar">
+          <svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6.5 3v10"/></svg>
+        </button>
+        <input id="chat-title" aria-label="Chat title" spellcheck="false" maxlength="80">
+        <button id="project-chip" type="button" title="Open project" hidden></button>
+        <button id="study-chip" type="button" title="Click to turn off" hidden>Study mode</button>
+        <span class="tb-drag" aria-hidden="true"></span>
+        <div class="tb-tools">
+          <div class="tb-usage-wrap">
+            <button id="usage-bubble" class="tb-icon" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="usage-panel" title="Usage"></button>
+            <div id="usage-panel" class="menu-panel" hidden aria-label="Usage"></div>
+          </div>
+          <button id="changes-button" class="tb-icon" type="button" aria-pressed="false" aria-controls="side-panel" title="Changes"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M8 4.8v4M6 6.8h4M6 11h4"/></svg><span class="pane-count" hidden></span></button>
+          <button id="terminal-button" class="tb-icon" type="button" aria-pressed="false" aria-controls="side-panel" title="Terminal (Ctrl+`)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 5 3 3-3 3M8.5 11.5h4"/></svg></button>
+          <button id="side-button" class="tb-icon" type="button" aria-pressed="false" aria-controls="side-panel" title="Side chat (Ctrl+;)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h7A1.5 1.5 0 0 1 13 4.5v5a1.5 1.5 0 0 1-1.5 1.5H7.5L4.5 13.5V11A1.5 1.5 0 0 1 3 9.5z"/></svg></button>
+          <button id="memory-button" class="tb-icon" type="button" aria-pressed="false" aria-controls="side-panel" title="Memory and context"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4.5h7M6 8h7M6 11.5h7"/><circle cx="3.3" cy="4.5" r=".6"/><circle cx="3.3" cy="8" r=".6"/><circle cx="3.3" cy="11.5" r=".6"/></svg></button>
+          <button id="workspace-chip" class="tb-icon" type="button" title="Connect a folder"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/></svg></button>
+        </div>
+        <div class="win-controls" hidden>
+          <button type="button" class="win-btn" data-window="minimize" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 5h8"/></svg></button>
+          <button type="button" class="win-btn" data-window="maximize" title="Maximize" aria-label="Maximize"><svg viewBox="0 0 10 10" aria-hidden="true"><rect class="win-max" x="1" y="1" width="8" height="8"/><path class="win-restore" d="M3 1h6v6M1 3h6v6H1z"/></svg></button>
+          <button type="button" class="win-btn win-close" data-window="close" title="Close" aria-label="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="m1 1 8 8M9 1 1 9"/></svg></button>
+        </div>
+      </header>
+      <aside id="side-panel" hidden aria-label="Changes, memory, side chat and terminal">
+        <div id="panel-resize" class="resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize panel" title="Drag to resize. Double-click to reset."></div>
+        <div class="panel-head">
+          <div class="panel-tabs" role="tablist">
+            <button type="button" role="tab" data-tab="changes">Changes</button>
+            <button type="button" role="tab" data-tab="memory">Memory</button>
+            <button type="button" role="tab" data-tab="side">Side chat</button>
+            <button type="button" role="tab" data-tab="terminal">Terminal</button>
+          </div>
+          <button type="button" id="panel-close" class="icon" title="Close" aria-label="Close panel"><svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
+        </div>
+        <div id="panel-body"></div>
+      </aside>
+
+      <div id="scroller">
+        <div id="thread" role="log" aria-live="polite"></div>
+      </div>
+
+      <footer id="dock">
+        <canvas id="pip" width="66" height="48" aria-hidden="true"></canvas>
+
+        <div id="picker-wrap" inert>
+          <section id="picker" aria-label="Choose a wallpaper">
+            <div class="picker-head">
+              <span><code>/theme</code> ASCII wallpapers</span>
+              <span class="hint">↵ apply · esc close</span>
+            </div>
+            <div id="picker-grid" role="listbox" aria-label="Wallpapers"></div>
+          </section>
+        </div>
+
+        <section id="workspace-panel" hidden aria-label="Connect a folder">
+          <div class="picker-head">
+            <span><code>/workspace</code> Folder for this chat</span>
+            <span class="hint">esc close</span>
+          </div>
+          <form id="workspace-form">
+            <input id="workspace-input" spellcheck="false" autocomplete="off" aria-label="Folder path" placeholder="C:\path\to\project">
+            <button type="submit" class="btn solid">Connect</button>
+            <button type="button" id="workspace-disconnect" class="btn">Disconnect</button>
+          </form>
+          <p id="workspace-error" class="panel-error" role="alert" hidden></p>
+          <p class="panel-note">The model reads this folder without asking, and what it reads goes to the model's provider. Secret-looking files, edits and commands still ask.</p>
+        </section>
+
+        <ul id="slash-menu" hidden role="listbox" aria-label="Commands"></ul>
+
+        <div id="model-menu" hidden></div>
+        <div id="plus-menu" hidden></div>
+        <div id="mode-menu" class="menu-panel" role="menu" aria-label="Permission mode" hidden></div>
+
+        <div id="attachments" hidden aria-label="Attached files"></div>
+        <input type="file" id="file-input" multiple hidden>
+
+        <form id="composer">
+          <button type="button" id="plus-button" class="icon" title="Add" aria-label="Add" aria-haspopup="menu" aria-expanded="false" aria-controls="plus-menu">
+            <svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>
+          </button>
+          <button type="button" id="mode-button" title="Permission mode (Shift+Tab)" aria-haspopup="menu" aria-expanded="false" aria-controls="mode-menu"></button>
+          <textarea id="input" rows="1" placeholder="Type / for commands" aria-label="Message"></textarea>
+          <button type="button" id="model-button" title="Model and effort" aria-haspopup="menu" aria-expanded="false" aria-controls="model-menu"></button>
+          <button type="submit" id="send" class="icon" title="Send" aria-label="Send">
+            <svg viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>
+          </button>
+        </form>
+      </footer>
+    </main>
+  </div>
+
+  <dialog id="settings" aria-label="Settings"></dialog>
+  <dialog id="view" aria-label="Details"></dialog>
+  <dialog id="viewer" aria-label="Artifact"></dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

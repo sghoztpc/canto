@@ -1,0 +1,18 @@
+{
+  "name": "canto",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A local chat harness with live ASCII wallpapers, connected to Gemini and Claude.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test \"test/*.test.js\"",
+    "ui-check": "node scripts/ui-check.mjs"
+  },
+  "dependencies": {
+    "@homebridge/node-pty-prebuilt-multiarch": "^0.15.0"
+  }
+}
