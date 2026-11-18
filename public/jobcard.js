@@ -5,7 +5,8 @@
 export function jobLine(job) {
   if (!job) return '';
   const next = (job.next ?? []).slice(0, 3);
-  return `${job.title} · ${job.done}/${job.total} done${next.length ? ` · next: ${next.join(' · ')}` : job.total ? ' · all done' : ''}`;
+  const review = job.review ? ` · Round ${job.review.round} · ${job.review.passed}/${job.review.total} checks passed` : '';
+  return `${job.title}${review} · ${job.done}/${job.total} done${next.length ? ` · next: ${next.join(' · ')}` : job.total ? ' · all done' : ''}`;
 }
 
 export function renderJob(strip, job) {

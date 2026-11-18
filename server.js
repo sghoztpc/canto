@@ -24,7 +24,7 @@ import { CONTINUE } from './lib/markers.js';
 import { mergeSettings } from './lib/settings.js';
 import { contextSize, fitMessages, foundSoFar, withExtraContext, WRAP_UP_NOTE } from './lib/contextsize.js';
 import { RepeatGuard, repeatNote } from './lib/repeatguard.js';
-import { runJobTool, jobSummary, readJob, removeJob, progressOf } from './lib/jobs.js';
+import { runJobTool, jobSummary, readJob, removeJob, progressOf, scoreOf } from './lib/jobs.js';
 import { cleanCrews, nextWorker, pickCrew, providerOf } from './lib/crew.js';
 import { MAX_HANDONS, PART_TIME_MS, WORKER_REFUSAL, WORKER_TOOL_LIMIT, createGate, mergeBlock, newTeamPart, parseSplit, splitPrompt, workerSystem, workerTask, workerToolAllowed, READ_FILE_TOOLS, READ_FIRST, FINDINGS_REFUSAL, findingsDirOf, findingsFiles, writeFinding } from './lib/teamrun.js';
 import { AttachmentError, MAX_UPLOAD_BYTES, createAttachmentStore } from './lib/attachments.js';
@@ -1892,7 +1892,7 @@ async function route(req, res) {
   if (segments[2] === 'job' && req.method === 'GET') {
     const job = await readJob(dataPath('jobs'), chat.id).catch(() => null);
     if (!job) return sendJson(res, 200, { job: null });
-    return sendJson(res, 200, { job: { title: job.title, ...progressOf(job), next: job.items.filter((i) => !i.done).slice(0, 3).map((i) => i.text) } });
+    return sendJson(res, 200, { job: { title: job.title, ...progressOf(job), ...(scoreOf(job) ? { review: scoreOf(job) } : {}), next: job.items.filter((i) => !i.done).slice(0, 3).map((i) => i.text) } });
   }
 
   // Side chat: a quick question beside the chat, answered by the Light class's models from the

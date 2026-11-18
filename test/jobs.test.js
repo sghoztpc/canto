@@ -56,7 +56,7 @@ test('a second start is refused while items are open, and allowed when all are d
 
 test('the file round-trips through parse and format', () => {
   const job = { title: 'X', items: [{ done: true, text: 'a' }, { done: false, text: 'b' }], notes: 'n1\n\nn2' };
-  assert.deepEqual(parseJob(formatJob(job)), job);
+  assert.deepEqual(parseJob(formatJob(job)), { ...job, scorecard: null });
 });
 
 test('the summary has counts, the next 5 open items and the notes, and stays within 4,000 characters', async () => {
@@ -148,4 +148,5 @@ test('the side strip line', () => {
   assert.equal(jobLine(null), '');
   assert.equal(jobLine({ title: 'T', done: 2, total: 5, next: ['a', 'b', 'c', 'd'] }), 'T · 2/5 done · next: a · b · c');
   assert.equal(jobLine({ title: 'T', done: 1, total: 1, next: [] }), 'T · 1/1 done · all done');
+  assert.equal(jobLine({ title: 'T', done: 5, total: 5, next: [], review: { round: 2, passed: 7, total: 11 } }), 'T · Round 2 · 7/11 checks passed · 5/5 done · all done');
 });
