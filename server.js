@@ -3,7 +3,7 @@
 
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile, rename, mkdir, appendFile, stat } from 'node:fs/promises';
+import { readFile, writeFile, rename, mkdir, appendFile, stat, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCooldowns, restLabel } from './lib/cooldowns.js';
@@ -26,7 +26,7 @@ import { contextSize, fitMessages, foundSoFar, withExtraContext, WRAP_UP_NOTE } 
 import { RepeatGuard, repeatNote } from './lib/repeatguard.js';
 import { runJobTool, jobSummary, readJob, removeJob, progressOf } from './lib/jobs.js';
 import { cleanCrews, nextWorker, pickCrew, providerOf } from './lib/crew.js';
-import { MAX_HANDONS, PART_TIME_MS, WORKER_REFUSAL, WORKER_TOOL_LIMIT, createGate, mergeBlock, newTeamPart, parseSplit, splitPrompt, workerSystem, workerTask, workerToolAllowed, READ_FILE_TOOLS, READ_FIRST } from './lib/teamrun.js';
+import { MAX_HANDONS, PART_TIME_MS, WORKER_REFUSAL, WORKER_TOOL_LIMIT, createGate, mergeBlock, newTeamPart, parseSplit, splitPrompt, workerSystem, workerTask, workerToolAllowed, READ_FILE_TOOLS, READ_FIRST, FINDINGS_REFUSAL, findingsDirOf, findingsFiles, writeFinding } from './lib/teamrun.js';
 import { AttachmentError, MAX_UPLOAD_BYTES, createAttachmentStore } from './lib/attachments.js';
 import { emptyProfile, learnerDigest, learnerSummary, recordProgress } from './lib/learner.js';
 import { ConnectorManager, validateConnector, connectorSummary as summarizeConnectors, connectorCommand } from './lib/connectors.js';
@@ -404,6 +404,10 @@ async function runCall(call, part, chat, workspace, turn, emit, signal, { sub = 
   const isUseSkill = call.name === 'use_skill';
   const isDelegate = call.name === 'delegate';
   const isJob = call.name === 'job';
+  // The lead may also read (never write) its own chat's findings folder, where team workers save their
+  // findings. Only the file-reading tools get it as an extra root, and only the lead, not subagents.
+  const findingsRoot = !sub && workspace && READ_FILE_TOOLS.includes(call.name) ? findingsDirOf(dataPath('jobs'), chat.id) : null;
+  const readRoots = findingsRoot ? [...workspace, findingsRoot] : workspace;
   let prepared;
   let skill = null;
   let agent = null;
@@ -446,7 +450,7 @@ async function runCall(call, part, chat, workspace, turn, emit, signal, { sub = 
       const readOnly = isReadOnlyConnectorTool(call.name);
       prepared = { kind: 'connector', summary: call.name.replace(/^mcp__/, '').replace('__', ' · '), approval: !readOnly, alwaysAsk: !readOnly };
     } else {
-      prepared = await prepareCall(workspace, call.name, call.args);
+      prepared = await prepareCall(readRoots, call.name, call.args);
     }
     part.summary = sub ? `${sub.agent.name} · ${prepared.summary}` : prepared.summary;
   } catch (err) {
@@ -498,7 +502,7 @@ async function runCall(call, part, chat, workspace, turn, emit, signal, { sub = 
       ? await readSkillFile(skill, call.args?.path).catch((err) => { throw new ToolError(err.message); })
       : isConnector
         ? await connectors.call(call.name, call.args, signal)
-        : await execute(workspace, call.name, call.args, signal);
+        : await execute(readRoots, call.name, call.args, signal);
     if (before) {
       const after = await snapshot(workspace, call.args.path).catch(() => null);
       part.change = { path: before.path, before: before.text, after: after?.text ?? null, ...(before.skipped || after?.skipped ? { skipped: before.skipped ?? after.skipped } : {}) };
@@ -769,8 +773,9 @@ async function pickWorkers(job, parts) {
   return { crews, picked: pickCrew({ job, parts, crews, resting }) };
 }
 
-const workerDocs = (access) => {
+const workerDocs = (access, file = '') => {
   const own = access.length ? TOOL_DOCS.split('\n').filter((line) => READ_FILE_TOOLS.some((tool) => line.startsWith(`- ${tool} `))) : [];
+  if (file) own.push(`- write_file {"path": "findings/${file}", "content": "..."}: save your findings. It can only write this one kind of file, needs no approval, and counts as a tool call.`);
   const web = connectors.tools().filter((t) => isReadOnlyConnectorTool(t.name) && WORKER_DOC_TOOLS.test(t.name))
     .map((t) => `- ${t.name} ${JSON.stringify(t.schema)}: ${String(t.description).slice(0, 200)}`);
   return [...own, ...web].join('\n');
@@ -778,11 +783,22 @@ const workerDocs = (access) => {
 
 // One tool call of a worker. Only reading tools run, and none asks for approval: anything else, and a
 // file that would need the user's approval, is refused.
-async function runWorkerTool(raw, access, signal) {
+async function runWorkerTool(raw, access, signal, findingsDir = null) {
   const call = parseToolCall(raw);
   const out = (status, result) => ({ name: call.name ?? 'unknown', args: call.args ?? {}, status, result: String(result) });
   if (call.error) return out('error', call.error);
-  if (!workerToolAllowed(call.name)) return out('denied', WORKER_REFUSAL);
+  if (call.name === 'write_file') {
+    // The one write a worker may make: its findings file (see lib/teamrun.js).
+    if (!findingsDir || !workerToolAllowed(call.name, call.args)) return out('denied', FINDINGS_REFUSAL);
+    try {
+      const saved = await writeFinding(findingsDir, call.args.path, call.args.content);
+      return out('ok', `Saved findings/${saved.name} (${saved.size} characters).`);
+    } catch (err) {
+      if (!(err instanceof ToolError)) console.error('Worker save failed:', err.message);
+      return out('error', err instanceof ToolError ? err.message : 'The file could not be saved.');
+    }
+  }
+  if (!workerToolAllowed(call.name, call.args)) return out('denied', WORKER_REFUSAL);
   try {
     if (call.name.startsWith('mcp__')) {
       if (!connectors.has(call.name)) return out('error', `That connector tool is not available: ${call.name}`);
@@ -800,16 +816,18 @@ async function runWorkerTool(raw, access, signal) {
 
 // One model working on one part, in its own tool loop (at most 8 calls). Returns its report. A model
 // that fails throws, and its transcript stays on the part for the next model's "Found so far" note.
-async function workerAttempt({ candidate, part, request, note, signal, access, touch, onUsage }) {
+async function workerAttempt({ candidate, part, request, note, signal, access, touch, onUsage, findingsDir = null, file = '' }) {
   const provider = providers[candidate.provider];
   const history = [{ role: 'user', parts: [{ t: 'text', text: workerTask({ request, part, note }) }] }];
   let reply = { role: 'assistant', parts: [] };
   history.push(reply);
   let nudged = false;
-  const system = workerSystem({ folders: access, docs: workerDocs(access) }) + effortPrompt(provider.id, 'low');
+  const saves = findingsDir ? file : ''; // The findings file this worker may write, or '' when it may not.
+  const system = workerSystem({ folders: access, docs: workerDocs(access, saves), file: saves }) + effortPrompt(provider.id, 'low');
   const size = await modelContext(candidate.provider, candidate.model);
   const query = `${request} ${part.title} ${part.task}`;
   let calls = 0;
+  let reads = 0; // Calls that read: a save alone does not count as having read anything.
   let text = '';
   for (let step = 0; step < WORKER_TOOL_LIMIT + 3 && !signal.aborted; step++) {
     const markers = new MarkerStream();
@@ -834,7 +852,7 @@ async function workerAttempt({ candidate, part, request, note, signal, access, t
       const call = textToolCall(text);
       if (call) { text = call.before; raw = call.raw; }
     }
-    if (raw === null && calls === 0 && !note) {
+    if (raw === null && reads === 0 && !note) {
       // A report with nothing read is made up (three of six workers once "found" what lectures
       // said without opening one). It is sent back once; a second one hands the part on.
       if (nudged) throw new ProviderError(`${provider.name} wrote a report without reading anything.`);
@@ -850,8 +868,9 @@ async function workerAttempt({ candidate, part, request, note, signal, access, t
     if (raw === null) break;
     const done = calls >= WORKER_TOOL_LIMIT
       ? { name: parseToolCall(raw).name ?? 'unknown', args: parseToolCall(raw).args ?? {}, status: 'denied', result: `You have used all ${WORKER_TOOL_LIMIT} tool calls. Write your report now, from what you have.` }
-      : await runWorkerTool(raw, access, signal);
+      : await runWorkerTool(raw, access, signal, findingsDir);
     if (calls < WORKER_TOOL_LIMIT) calls++;
+    if (done.name !== 'write_file') reads++;
     reply.parts.push({ t: 'tool', ...done });
     part.transcript.push({ role: 'tool', tool: done.name, args: done.args, status: done.status, result: done.result.slice(0, TRANSCRIPT_RESULT) });
     touch();
@@ -867,7 +886,7 @@ async function workerAttempt({ candidate, part, request, note, signal, access, t
 
 // One part of the request, start to end: waits for a free worker slot, runs on its model, and moves to
 // the next model of the crew when that one fails (at most twice), with what the first one found.
-async function runTeamPart({ ctx, part, first }) {
+async function runTeamPart({ ctx, part, first, index = 0 }) {
   const release = await workerGate.acquire(ctx.signal);
   const fail = (why) => { part.status = 'failed'; part.endedAt = Date.now(); part.transcript.push({ role: 'note', text: why }); ctx.touch(true); };
   if (!release) return fail('Stopped before it began.');
@@ -884,7 +903,7 @@ async function runTeamPart({ ctx, part, first }) {
       ctx.touch(true);
       try {
         const note = foundSoFar(part.transcript.filter((t) => t.role === 'tool').map((t) => ({ name: t.tool, args: t.args, status: t.status, result: t.result })));
-        part.report = (await workerAttempt({ candidate, part, request: ctx.request, note, signal, access: ctx.access, touch: ctx.touch, onUsage: ctx.onUsage })).slice(0, 3500);
+        part.report = (await workerAttempt({ candidate, part, request: ctx.request, note, signal, access: ctx.access, touch: ctx.touch, onUsage: ctx.onUsage, findingsDir: ctx.findingsDir, file: `part-${index + 1}.md` })).slice(0, 3500);
         part.transcript.push({ role: 'assistant', text: part.report });
         part.status = 'done';
         part.endedAt = Date.now();
@@ -1242,12 +1261,15 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
     teamPart = newTeamPart({ lead: `${turn.provider}:${turn.model}`, job, parts: split.map((p, i) => ({ ...p, model: workers[i].entry })) });
     turn.parts.push(teamPart);
     pushTeam(true);
-    const ctx = { request, access, job, crews, signal: abort.signal, busy: new Set(workers.map((w) => w.entry)), onUsage, touch: pushTeam };
-    await Promise.allSettled(teamPart.parts.map((part, i) => runTeamPart({ ctx, part, first: workers[i] })));
+    // With a folder connected, each worker may save its findings in this chat's findings folder, and the lead may read it.
+    const findingsDir = access.length ? findingsDirOf(dataPath('jobs'), chat.id) : null;
+    if (findingsDir) await rm(findingsDir, { recursive: true, force: true }).catch(() => {}); // Findings of an earlier team run are not this run's.
+    const ctx = { request, access, findingsDir, job, crews, signal: abort.signal, busy: new Set(workers.map((w) => w.entry)), onUsage, touch: pushTeam };
+    await Promise.allSettled(teamPart.parts.map((part, i) => runTeamPart({ ctx, part, first: workers[i], index: i })));
     for (const part of teamPart.parts) if (part.status === 'working' || part.status === 'handed-on') { part.status = 'failed'; part.endedAt ??= Date.now(); }
     pushTeam(true);
     await save();
-    return abort.signal.aborted ? null : mergeBlock(teamPart.parts);
+    return abort.signal.aborted ? null : mergeBlock(teamPart.parts, await findingsFiles(findingsDir), findingsDir ?? '');
   }
 
   try {
