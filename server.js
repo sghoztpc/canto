@@ -25,10 +25,11 @@ import { mergeSettings } from './lib/settings.js';
 import { contextSize, fitMessages, foundSoFar, withExtraContext, WRAP_UP_NOTE } from './lib/contextsize.js';
 import { RepeatGuard, repeatNote } from './lib/repeatguard.js';
 import { roleReady, planWriter, noModelNotice, nextInRole } from './lib/roles.js';
-import { runJobTool, jobSummary, readJob, removeJob, progressOf, scoreOf, beginPlanning, setJobState, recordReview, addItems, setLocked, MAX_ITEMS } from './lib/jobs.js';
+import { runJobTool, jobSummary, readJob, removeJob, progressOf, scoreOf, beginPlanning, setJobState, recordReview, addItems, setLocked, upsertSource, sourcesInventory, MAX_ITEMS } from './lib/jobs.js';
 import { PLANNING_PROMPT, PLAN_REFUSAL, isApproval, refusedWhilePlanning, startsJob } from './lib/jobstate.js';
 import { AUTO_DELAY_MS, AUTO_TEXT, LOCK_REFUSAL, autoGuard, computeLocks, decideAfterReview, detectOutputs, isLocked, reviewOutputs, scorecardMessage, sourcesFromMessages } from './lib/jobloop.js';
 import { loadStandard } from './lib/standards.js';
+import { classify, finalUrlOf, hostOf, originalOf, sourceUrl, resolveOrder, blockedNote, readRegistry, noteWorked, knownRoute, playwrightPathFromCommand } from './lib/access.js';
 import { cleanCrews, nextWorker, pickCrew, providerOf } from './lib/crew.js';
 import { MAX_HANDONS, PART_TIME_MS, WORKER_REFUSAL, WORKER_TOOL_LIMIT, createGate, mergeBlock, newTeamPart, parseSplit, splitPrompt, workerSystem, workerTask, workerToolAllowed, READ_FILE_TOOLS, READ_FIRST, FINDINGS_REFUSAL, findingsDirOf, findingsFiles, writeFinding } from './lib/teamrun.js';
 import { AttachmentError, MAX_UPLOAD_BYTES, createAttachmentStore } from './lib/attachments.js';
@@ -383,6 +384,7 @@ async function runTool(chat, workspace, raw, turn, emit, signal, options = {}) {
     return part;
   }
   await runCall(call, part, chat, workspace, turn, emit, signal, options);
+  if (!options.sub && !call.error) await noteSource(chat, call, part, workspace).catch((err) => console.error('Could not record the source:', err.message));
   if (guard && !call.error) guard.after(call.name, call.args, turn.parts.filter((p) => p.t === 'tool' && !p.agent).length, part.status === 'ok');
   return part;
 }
@@ -410,8 +412,8 @@ async function runCall(call, part, chat, workspace, turn, emit, signal, { sub = 
   const isJob = call.name === 'job';
   // The lead may also read (never write) its own chat's findings folder, where team workers save their
   // findings. Only the file-reading tools get it as an extra root, and only the lead, not subagents.
-  const findingsRoot = !sub && workspace && READ_FILE_TOOLS.includes(call.name) ? findingsDirOf(dataPath('jobs'), chat.id) : null;
-  const readRoots = findingsRoot ? [...workspace, findingsRoot] : workspace;
+  const extraRoots = !sub && workspace && READ_FILE_TOOLS.includes(call.name) ? [findingsDirOf(dataPath('jobs'), chat.id), dropDirOf(chat.id)].filter(Boolean) : [];
+  const readRoots = extraRoots.length ? [...workspace, ...extraRoots] : workspace;
   let prepared;
   let skill = null;
   let agent = null;
@@ -635,6 +637,92 @@ async function startAuto(chat) {
   await runTurn(null, quietResponse(), chat, { text: AUTO_TEXT, provider: chat.provider, model: chat.model, auto: true });
 }
 
+// ---------------------------------------------------------------- the source inventory and the sign-in window (Phase 6)
+
+const accessFile = () => dataPath('access.json');
+// The drop folder of a chat: files the user puts there when a source cannot be opened. A read root.
+const dropDirOf = (chatId) => (typeof chatId === 'string' && /^[0-9a-f-]{36}$/.test(chatId) ? path.join(dataPath('jobs'), chatId, 'drop') : null);
+const insideDir = (file, dir) => {
+  const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const rel = path.relative(fold(path.resolve(dir)), fold(file));
+  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
+
+// After a read tool in a job chat: classify what came back, record it in the job's ## Sources, remember which
+// route worked, and, if it is blocked, tell the model what to try next (public route -> saved profile -> drop
+// folder). out is the tool's part (or a worker's result); its text may get that note.
+async function noteSource(chat, call, out, workspace) {
+  const dir = dataPath('jobs');
+  const job = await readJob(dir, chat.id).catch(() => null);
+  if (!job || (out.status !== 'ok' && out.status !== 'error')) return;
+  const drop = dropDirOf(chat.id);
+  // A file the user put in the drop folder.
+  if (call.name === 'read_file' && drop && typeof call.args?.path === 'string') {
+    const abs = path.resolve(workspace?.[0] ?? drop, call.args.path);
+    if (insideDir(abs, drop)) {
+      await upsertSource(dir, chat.id, { url: abs, state: out.status === 'ok' ? 'open' : 'unreadable', note: out.status === 'ok' ? 'read from the drop folder' : 'could not be read from the drop folder' });
+    }
+    return;
+  }
+  const url = sourceUrl(call);
+  if (!url) return;
+  const original = originalOf(url) ?? url;
+  const state = out.status === 'ok' || out.status === 'error' ? classify(url, 0, finalUrlOf(out.result), out.result) : 'unreadable';
+  const route = original !== url ? 'public' : String(call.name).startsWith('mcp__browser-full__') ? 'profile' : 'direct';
+  const before = job.sources.find((x) => x.url === original);
+  const domain = hostOf(original);
+  if (state === 'open') {
+    const unlocked = before && before.state !== 'open';
+    await upsertSource(dir, chat.id, { url: original, state, note: unlocked ? `resolved: ${route === 'direct' ? 'read directly' : `read through the ${route} route`}` : route === 'direct' ? 'read' : `read through the ${route} route` });
+    if (route !== 'direct' || unlocked) await noteWorked(accessFile(), domain, route === 'direct' ? 'public' : route).catch(() => {});
+    return;
+  }
+  const registry = await readRegistry(accessFile());
+  const order = resolveOrder(state, knownRoute(registry, domain));
+  await upsertSource(dir, chat.id, { url: original, state, note: order.length ? `blocked; next: ${order.join(' > ')}` : 'blocked' });
+  if (order.includes('drop') && drop) await mkdir(drop, { recursive: true }).catch(() => {});
+  const hasBrowser = connectorConfigs.some((c) => c.name === 'browser-full' && c.enabled);
+  const note = blockedNote({ url: original, state, order, dropDir: drop ?? '', signinOk: hasBrowser });
+  if (!String(out.result).includes(`[Canto: ${original} is ${state}`)) out.result = `${out.result}\n\n${note}`;
+}
+
+// One sign-in window at a time. The browser connector is stopped (its profile cannot be open twice), a visible
+// Chromium opens on the saved profile at the address, and when the user closes the window the connector starts
+// again. Canto does not touch the page: the user types the password, in their own window.
+let signinChild = null;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function startSignin(url) {
+  if (signinChild) return { status: 409, error: 'A sign-in window is already open. Finish there, or close it, first.' };
+  let target;
+  try { target = new URL(String(url ?? '')); } catch { return { status: 400, error: 'Enter a full web address.' }; }
+  if (!/^https?:$/.test(target.protocol)) return { status: 400, error: 'Only http and https addresses can be opened.' };
+  const config = connectorConfigs.find((c) => c.name === 'browser-full');
+  if (!config) return { status: 404, error: 'There is no browser-full connector.' };
+  const playwright = playwrightPathFromCommand(config.command);
+  if (!playwright) return { status: 500, error: 'Could not find the browser package of the browser-full connector.' };
+  signinChild = {}; // Claimed before the first await, so two quick presses cannot open two windows.
+  try {
+    connectors.stop(config.id);
+    await sleep(1500); // Its browser releases the profile.
+    const profile = dataPath('browser-profile');
+    await mkdir(profile, { recursive: true });
+    const child = spawn(process.execPath, [path.join(ROOT, 'tools', 'access', 'signin.mjs'), profile, target.href, playwright], { stdio: 'ignore', windowsHide: false });
+    signinChild = child;
+    const done = () => {
+      if (signinChild !== child) return;
+      signinChild = null;
+      if (config.enabled) connectors.start(config);
+    };
+    child.on('exit', done);
+    child.on('error', done);
+    return { status: 200, ok: true };
+  } catch (err) {
+    signinChild = null;
+    if (config.enabled) connectors.start(config);
+    return { status: 500, error: `The sign-in window could not open: ${String(err.message).slice(0, 120)}` };
+  }
+}
+
 // Every item is ticked: the review. It runs in the server (not as a model turn): structure checks in
 // code, then the reviewer model judges each output folder. The scorecard goes in the job file.
 async function runJobReview(chat) {
@@ -662,6 +750,7 @@ async function runJobReview(chat) {
     const sources = sourcesFromMessages(chat.messages, { exclude: within });
     const { results, failures, usage, filesByOutput } = await reviewOutputs({
       root, outputs, provider: providers[reviewer.provider], model: reviewer.model, sources, signal: abort.signal,
+      inventory: sourcesInventory(job.sources) || undefined, // The recorded inventory; else the reviewer sees what the job read.
       loadStandard: (name) => loadStandard(name, { dataDir: dataPath('') }),
     });
     if (failures.length) {
@@ -968,7 +1057,7 @@ async function runWorkerTool(raw, access, signal, findingsDir = null) {
 
 // One model working on one part, in its own tool loop (at most 8 calls). Returns its report. A model
 // that fails throws, and its transcript stays on the part for the next model's "Found so far" note.
-async function workerAttempt({ candidate, part, request, note, signal, access, touch, onUsage, findingsDir = null, file = '' }) {
+async function workerAttempt({ candidate, part, request, note, signal, access, touch, onUsage, findingsDir = null, file = '', onSource = null }) {
   const provider = providers[candidate.provider];
   const history = [{ role: 'user', parts: [{ t: 'text', text: workerTask({ request, part, note }) }] }];
   let reply = { role: 'assistant', parts: [] };
@@ -1021,6 +1110,7 @@ async function workerAttempt({ candidate, part, request, note, signal, access, t
     const done = calls >= WORKER_TOOL_LIMIT
       ? { name: parseToolCall(raw).name ?? 'unknown', args: parseToolCall(raw).args ?? {}, status: 'denied', result: `You have used all ${WORKER_TOOL_LIMIT} tool calls. Write your report now, from what you have.` }
       : await runWorkerTool(raw, access, signal, findingsDir);
+    if (onSource && done.status !== 'denied') await onSource({ name: done.name, args: done.args }, done).catch(() => {}); // The source inventory; may add a note to the result.
     if (calls < WORKER_TOOL_LIMIT) calls++;
     if (done.name !== 'write_file') reads++;
     reply.parts.push({ t: 'tool', ...done });
@@ -1055,7 +1145,7 @@ async function runTeamPart({ ctx, part, first, index = 0 }) {
       ctx.touch(true);
       try {
         const note = foundSoFar(part.transcript.filter((t) => t.role === 'tool').map((t) => ({ name: t.tool, args: t.args, status: t.status, result: t.result })));
-        part.report = (await workerAttempt({ candidate, part, request: ctx.request, note, signal, access: ctx.access, touch: ctx.touch, onUsage: ctx.onUsage, findingsDir: ctx.findingsDir, file: `part-${index + 1}.md` })).slice(0, 3500);
+        part.report = (await workerAttempt({ candidate, part, request: ctx.request, note, signal, access: ctx.access, touch: ctx.touch, onUsage: ctx.onUsage, findingsDir: ctx.findingsDir, onSource: ctx.onSource, file: `part-${index + 1}.md` })).slice(0, 3500);
         part.transcript.push({ role: 'assistant', text: part.report });
         part.status = 'done';
         part.endedAt = Date.now();
@@ -1425,7 +1515,9 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
     // With a folder connected, each worker may save its findings in this chat's findings folder, and the lead may read it.
     const findingsDir = access.length ? findingsDirOf(dataPath('jobs'), chat.id) : null;
     if (findingsDir) await rm(findingsDir, { recursive: true, force: true }).catch(() => {}); // Findings of an earlier team run are not this run's.
-    const ctx = { request, access, findingsDir, job, crews, signal: abort.signal, busy: new Set(workers.map((w) => w.entry)), onUsage, touch: pushTeam };
+    // In a job chat the workers also read the drop folder, and what they read goes in the source inventory.
+    const drop = jobChat ? dropDirOf(chat.id) : null;
+    const ctx = { request, access: drop ? [...access, drop] : access, onSource: jobChat ? (call, out) => noteSource(chat, call, out, access) : null, findingsDir, job, crews, signal: abort.signal, busy: new Set(workers.map((w) => w.entry)), onUsage, touch: pushTeam };
     await Promise.allSettled(teamPart.parts.map((part, i) => runTeamPart({ ctx, part, first: workers[i], index: i })));
     for (const part of teamPart.parts) if (part.status === 'working' || part.status === 'handed-on') { part.status = 'failed'; part.endedAt ??= Date.now(); }
     pushTeam(true);
@@ -1937,6 +2029,12 @@ async function route(req, res) {
   }
 
   // ------------------------------------------------ connectors
+  // The sign-in window for a blocked source: POST /api/access/signin {url}.
+  if (segments[0] === 'access' && segments[1] === 'signin' && req.method === 'POST') {
+    const result = await startSignin((await readJson(req)).url);
+    return sendJson(res, result.status, result.error ? { error: result.error } : { ok: true });
+  }
+
   if (segments[0] === 'connectors') {
     if (req.method === 'POST' && segments.length === 1) {
       let config;

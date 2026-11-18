@@ -1,0 +1,6 @@
+Sign in to GitHub
+Username or email address
+Password
+Forgot password?
+Sign in
+New to GitHub? Create an account.
