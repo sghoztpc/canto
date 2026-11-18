@@ -10,7 +10,8 @@ import { createCooldowns, restLabel } from './lib/cooldowns.js';
 import { providers, ProviderError, setGeminiCacheFile, setUsageStore } from './lib/providers.js';
 import { createUsageStore } from './lib/usage.js';
 import { MarkerStream, parseToolCall, toModelMessages, buildSystemPrompt, describeConnectors, invokeToolCall, jsonToolCall } from './lib/markers.js';
-import { execute, prepareCall, snapshot, validateWorkspace, ToolError, shellName, TOOL_DOCS } from './lib/tools.js';
+import { execute, prepareCall, resolveInside, snapshot, validateWorkspace, ToolError, shellName, TOOL_DOCS } from './lib/tools.js';
+import { readImages, ImageError } from './lib/images.js';
 import { agentReport, agentRole, agentSystem, agentsPrompt, loadAgents, mentionedAgent, routeMatches } from './lib/agents.js';
 import { PRESETS, API_PREFIX, createApiProvider, createApiStore, dropModelCache, publicView, dsmlToolCall, getRateLimits, setModelCacheFile, setRateLimitFile } from './lib/apiproviders.js';
 import { appendPlaced, dropProvider, placeModels } from './lib/placement.js';
@@ -413,7 +414,7 @@ async function runCall(call, part, chat, workspace, turn, emit, signal, { sub = 
   const isJob = call.name === 'job';
   // The lead may also read (never write) its own chat's findings folder, where team workers save their
   // findings. Only the file-reading tools get it as an extra root, and only the lead, not subagents.
-  const extraRoots = !sub && workspace && READ_FILE_TOOLS.includes(call.name) ? [findingsDirOf(dataPath('jobs'), chat.id), dropDirOf(chat.id)].filter(Boolean) : [];
+  const extraRoots = !sub && workspace && (READ_FILE_TOOLS.includes(call.name) || call.name === 'read_images') ? [findingsDirOf(dataPath('jobs'), chat.id), dropDirOf(chat.id)].filter(Boolean) : [];
   const readRoots = extraRoots.length ? [...workspace, ...extraRoots] : workspace;
   let prepared;
   let skill = null;
@@ -516,6 +517,8 @@ async function runCall(call, part, chat, workspace, turn, emit, signal, { sub = 
       ? await readSkillFile(skill, call.args?.path).catch((err) => { throw new ToolError(err.message); })
       : isConnector
         ? await connectors.call(call.name, call.args, signal)
+        : call.name === 'read_images'
+        ? await runReadImages(readRoots, call.args, signal)
         : await execute(readRoots, call.name, call.args, signal);
     if (before) {
       const after = await snapshot(workspace, call.args.path).catch(() => null);
@@ -525,6 +528,18 @@ async function runCall(call, part, chat, workspace, turn, emit, signal, { sub = 
   } catch (err) {
     if (!(err instanceof ToolError)) throw err;
     finish('error', err.message);
+  }
+}
+
+// read_images: the path is checked against the connected folders and the job's drop folder (readRoots), then
+// lib/images.js runs the OCR script and, for slides it cannot read, the vision model.
+async function runReadImages(roots, args, signal) {
+  const { real } = await resolveInside(roots, args?.path);
+  try {
+    return await readImages(real, { installDir: ROOT, dataDir: dataPath(''), signal });
+  } catch (err) {
+    if (err instanceof ImageError) throw new ToolError(err.message);
+    throw err;
   }
 }
 
@@ -709,7 +724,7 @@ async function noteSource(chat, call, out, workspace) {
   if (!job || (out.status !== 'ok' && out.status !== 'error')) return;
   const drop = dropDirOf(chat.id);
   // A file the user put in the drop folder.
-  if (call.name === 'read_file' && drop && typeof call.args?.path === 'string') {
+  if ((call.name === 'read_file' || call.name === 'read_images') && drop && typeof call.args?.path === 'string') {
     const abs = path.resolve(workspace?.[0] ?? drop, call.args.path);
     if (insideDir(abs, drop)) {
       await upsertSource(dir, chat.id, { url: abs, state: out.status === 'ok' ? 'open' : 'unreadable', note: out.status === 'ok' ? 'read from the drop folder' : 'could not be read from the drop folder' });

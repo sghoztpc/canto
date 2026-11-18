@@ -2,3 +2,5 @@ data/
 node_modules/
 native/bin/
 *.log
+tools/ocr/venv/
+__pycache__/
