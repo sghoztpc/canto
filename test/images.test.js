@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { access, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ImageError, VISION_MARK, describeWithGemini, ocrPaths, parseSections, readImages, renderSections } from '../lib/images.js';
+import { ImageError, VISION_MARK, ocrBudgetMs, describeWithGemini, ocrPaths, parseSections, readImages, renderSections } from '../lib/images.js';
 import { TOOL_DOCS, TOOL_NAMES, prepareCall, ToolError } from '../lib/tools.js';
 import { blockedNote } from '../lib/access.js';
 
@@ -15,17 +15,26 @@ before(async () => {
   counter = path.join(base, 'runs.txt');
   picture = path.join(base, 'deck.pptx');
   await writeFile(picture, 'not really a deck');
-  // A fake ocr.py: "python" is node itself. It counts its runs, and for slide 2 keeps an image, like the real script.
+  // A fake ocr.py: "python" is node itself. It counts its runs, follows the real protocol (an ocr-plan line,
+  // each section followed by <!--end-->, --done to skip finished slides) and for slide 2 keeps an image.
+  // With FAKE_HANG set it stops after slide 1, like a script that ran out of time.
   fake = path.join(base, 'fake-ocr.js');
   await writeFile(fake, `
 const fs = require('fs'); const path = require('path');
 const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(counter)}, 'run\\n');
+fs.appendFileSync(${JSON.stringify(counter)}, 'run ' + args.join(' ') + '\\n');
 if (args[0].endsWith('broken.pptx')) { console.error('Traceback...\\nRuntimeError: engine exploded'); process.exit(1); }
 const keep = args[args.indexOf('--keep') + 1];
-fs.mkdirSync(keep, { recursive: true });
-fs.writeFileSync(path.join(keep, '2.png'), 'png bytes');
-process.stdout.write('## Slide 1\\n\\nĐăng nhập vào hệ thống bằng tài khoản của bạn\\n\\n## Slide 2 [needs-vision]\\n\\nNH\\n');
+const done = (args.includes('--done') ? args[args.indexOf('--done') + 1] : '').split(',').filter(Boolean).map(Number);
+console.error('ocr-plan {"total":2,"ocr":' + (2 - done.length) + '}');
+const sections = [[1, '## Slide 1\\n\\nĐăng nhập vào hệ thống bằng tài khoản của bạn\\n'], [2, '## Slide 2 [needs-vision]\\n\\nNH\\n']];
+(async () => {
+  for (const [n, text] of sections) {
+    if (done.includes(n)) continue;
+    if (n === 2) { fs.mkdirSync(keep, { recursive: true }); fs.writeFileSync(path.join(keep, '2.png'), 'png bytes'); if (process.env.FAKE_HANG) await new Promise(() => setInterval(() => {}, 1000)); }
+    process.stdout.write(text + '<!--end-->\\n');
+  }
+})();
 `);
 });
 after(() => rm(base, { recursive: true, force: true }));
@@ -79,6 +88,32 @@ test('a vision failure leaves the slide marked needs-vision and says why', async
   assert.match(out, /## Slide 2 \[needs-vision\]/);
   assert.match(out, /Vision step: Slide 2: The vision model answered 429/);
   assert.match(out, /could not be described/);
+});
+
+test('a timeout keeps the finished slides, and the next call resumes after them', async () => {
+  const slow = path.join(base, 'slow.pptx');
+  await writeFile(slow, 'a slow deck');
+  const before = await runs();
+  process.env.FAKE_HANG = '1';
+  try {
+    await assert.rejects(readImages(slow, opts({ vision: false, budget: () => 600 })), (err) => err instanceof ImageError && err.timedOut && /1 slides or pages are done/.test(err.message));
+  } finally { delete process.env.FAKE_HANG; }
+  const partial = (await readdir(path.join(data, 'ocr-cache'))).find((f) => f.endsWith('.partial.md'));
+  assert.ok(partial, 'finished slides were written to the cache');
+  assert.match(await readFile(path.join(data, 'ocr-cache', partial), 'utf8'), /Đăng nhập vào hệ thống/);
+  const out = await readImages(slow, opts({ vision: false }));
+  assert.match(out, /## Slide 1/);
+  assert.match(out, /## Slide 2/);
+  const log = (await readFile(counter, 'utf8')).split(String.fromCharCode(10)).filter(Boolean).slice(before);
+  assert.equal(log.length, 2);
+  assert.match(log[1], /--done 1/);
+  assert.ok(!(await readdir(path.join(data, 'ocr-cache'))).some((f) => f.endsWith('.partial.md')), 'the partial file is gone once finished');
+});
+
+test('the time budget is 60 s plus 20 s per OCR slide, at most 30 minutes', () => {
+  assert.equal(ocrBudgetMs(0), 60_000);
+  assert.equal(ocrBudgetMs(10), 260_000);
+  assert.equal(ocrBudgetMs(1000), 30 * 60_000);
 });
 
 test('a script that fails gives a plain error with its last line', async () => {
