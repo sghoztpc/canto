@@ -9,13 +9,13 @@ import { fileURLToPath } from 'node:url';
 import { createCooldowns, restLabel } from './lib/cooldowns.js';
 import { providers, ProviderError, setGeminiCacheFile, setUsageStore } from './lib/providers.js';
 import { createUsageStore } from './lib/usage.js';
-import { MarkerStream, parseToolCall, toModelMessages, buildSystemPrompt, describeConnectors, invokeToolCall } from './lib/markers.js';
+import { MarkerStream, parseToolCall, toModelMessages, buildSystemPrompt, describeConnectors, invokeToolCall, jsonToolCall } from './lib/markers.js';
 import { execute, prepareCall, snapshot, validateWorkspace, ToolError, shellName, TOOL_DOCS } from './lib/tools.js';
 import { agentReport, agentRole, agentSystem, agentsPrompt, loadAgents, mentionedAgent, routeMatches } from './lib/agents.js';
 import { PRESETS, API_PREFIX, createApiProvider, createApiStore, dropModelCache, publicView, dsmlToolCall, getRateLimits, setModelCacheFile, setRateLimitFile } from './lib/apiproviders.js';
 import { appendPlaced, dropProvider, placeModels } from './lib/placement.js';
 // A tool call a model wrote as text (Claude's format or DeepSeek's), still run as a call.
-const textToolCall = (text) => invokeToolCall(text) ?? dsmlToolCall(text);
+const textToolCall = (text) => invokeToolCall(text) ?? dsmlToolCall(text) ?? jsonToolCall(text);
 import { chainLabel, claudeLoad, entryLabel, resolveChain } from './lib/team.js';
 import { ROUTER_SYSTEM, answersQuestion, heuristic, manySources, parseRoute, routerMessage } from './lib/router.js';
 import { capEffort, effortPrompt, LADDER, GUIDE_PROMPT } from './lib/levels.js';
