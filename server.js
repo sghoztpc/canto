@@ -24,6 +24,7 @@ import { CONTINUE } from './lib/markers.js';
 import { mergeSettings } from './lib/settings.js';
 import { contextSize, fitMessages, foundSoFar, withExtraContext, WRAP_UP_NOTE } from './lib/contextsize.js';
 import { RepeatGuard, repeatNote } from './lib/repeatguard.js';
+import { roleReady, planWriter, noModelNotice, nextInRole } from './lib/roles.js';
 import { runJobTool, jobSummary, readJob, removeJob, progressOf, scoreOf } from './lib/jobs.js';
 import { cleanCrews, nextWorker, pickCrew, providerOf } from './lib/crew.js';
 import { MAX_HANDONS, PART_TIME_MS, WORKER_REFUSAL, WORKER_TOOL_LIMIT, createGate, mergeBlock, newTeamPart, parseSplit, splitPrompt, workerSystem, workerTask, workerToolAllowed, READ_FILE_TOOLS, READ_FIRST, FINDINGS_REFUSAL, findingsDirOf, findingsFiles, writeFinding } from './lib/teamrun.js';
@@ -540,6 +541,24 @@ function teamChains() {
   return { light: chainLabel(settings.team.light, names), standard: chainLabel(settings.team.standard, names), heavy: chainLabel(settings.team.heavy, names) };
 }
 
+// Models by role (lib/roles.js), for a chat that has a job: the writer does the work, the reviewer judges
+// it, the extractors read sources. Entries that can run now, not resting, in the list's order.
+async function roleCandidates(role) {
+  const entries = settings.roles[role] ?? [];
+  const status = {};
+  for (const id of new Set(entries.map((e) => e.split(':')[0]))) {
+    if (providers[id]) status[id] = await providers[id].available().catch((err) => ({ available: false, reason: err.message }));
+  }
+  return roleReady(settings.roles, role, status, { resting, load: claudeLoad(usage.summary()) });
+}
+// The first model of a role that can run now, as {provider, model}, or null. The reviewer caller (the
+// review loop, Phase 5) uses pickRole('reviewer').
+async function pickRole(role) {
+  const { ready } = await roleCandidates(role);
+  return ready[0] ? { provider: ready[0].provider, model: ready[0].model } : null;
+}
+const chatHasJob = async (chat) => !!(await readJob(dataPath('jobs'), chat.id).catch(() => null));
+
 // Which of a role's models can run now. Claude is skipped while a Claude limit is high, so the
 // subagents leave the main model its room.
 async function teamCandidates(role, { guard = 100 } = {}) {
@@ -762,8 +781,9 @@ async function modelContext(providerId, model) {
 }
 
 // The workers for a request: the job's crew, minus what cannot run, one per provider.
-async function pickWorkers(job, parts) {
-  const entries = settings.crews?.[job] ?? [];
+// In a chat with a job the workers are the extractor list, and a hand-on stays on that list.
+async function pickWorkers(job, parts, { jobChat = false } = {}) {
+  const entries = (jobChat ? settings.roles?.extractor : settings.crews?.[job]) ?? [];
   const status = {};
   for (const id of new Set(entries.map(providerOf))) {
     if (providers[id]) status[id] = await providers[id].available().catch((err) => ({ available: false, reason: err.message }));
@@ -1272,10 +1292,32 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
     return abort.signal.aborted ? null : mergeBlock(teamPart.parts, await findingsFiles(findingsDir), findingsDir ?? '');
   }
 
+  // A chat with a job (its job file exists) runs on models by role: the writer list does the work, the
+  // extractor list reads, and a turn only moves along the same list (lib/roles.js). Without a job, Auto
+  // routing is exactly as before. A model the user picked by hand is kept.
+  const jobChat = !unattended && await chatHasJob(chat);
+  let pausedNotice = ''; // Set when a job chat has no writer model left: the job pauses.
+  // The job pauses: a visible message and a notice, no model call, and nothing smaller takes over.
+  const pauseJob = (text) => {
+    pausedNotice = text;
+    onNotice(text);
+    addEvent({ type: 'text', text });
+  };
+
   try {
     // Auto: grade the request, then run the whole turn on the model that fits it.
     if (providerId === 'auto') {
       const route = await routeTurn(chat, { approvePlan, folder: access[0] });
+      if (jobChat) {
+        const { ready, skipped } = await roleCandidates('writer');
+        const writer = planWriter(ready);
+        if (!writer) {
+          pauseJob(noModelNotice('writer', skipped));
+          emit({ type: 'done' });
+          return;
+        }
+        Object.assign(route, { provider: writer.first.provider, model: writer.first.model, fallbacks: writer.fallbacks, by: 'the writer list', why: `${route.why}; job chat, so the writer list` });
+      }
       fallbacks = route.fallbacks ?? [];
       provider = providers[route.provider];
       model = route.model;
@@ -1330,7 +1372,7 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
     // Team mode runs by itself when: the step is 3 or more, the grader found 2 or more independent
     // parts, at least 2 workers can run, and the chat has not switched it off. Otherwise nothing changes.
     if (teamAsk && !unattended && !approvePlan && !ranAgent && chat.team !== 'off' && teamAsk.step >= 3 && teamAsk.parts >= 2) {
-      const { crews, picked } = await pickWorkers(teamAsk.job, teamAsk.parts);
+      const { crews, picked } = await pickWorkers(teamAsk.job, teamAsk.parts, { jobChat });
       if (picked.length < 2) onNotice(`Team mode was chosen, but only ${picked.length} ${teamAsk.job} worker could run now, so one model does the work.`);
       if (picked.length >= 2) {
         try {
@@ -1354,8 +1396,13 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
         // from the same point (every step resends the whole chat). The user is told who took over.
         if (!(err instanceof ProviderError) || providerId !== 'auto' || abort.signal.aborted) throw err;
         cooldowns.note(turn.provider, turn.model, err);
-        const next = fallbacks.find((c) => !resting(c.provider, c.model) && !(c.provider === turn.provider && c.model === turn.model)) ?? null;
-        if (!next) throw err;
+        const next = nextInRole(fallbacks, turn, resting); // In a job chat the list is the writer list only.
+        if (!next) {
+          if (!jobChat) throw err;
+          closeThinking();
+          pauseJob(noModelNotice('writer'));
+          break;
+        }
         fallbacks = fallbacks.filter((c) => c !== next);
         closeThinking();
         // What this turn already gathered goes to the next model as a short note, so it does not
@@ -1397,6 +1444,8 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
     if (finished) {
       if (!turn.parts.some((p) => p.t !== 'thinking')) throw new ProviderError(`${provider.name} returned an empty reply.`);
       emit({ type: 'done' });
+    } else if (pausedNotice) {
+      emit({ type: 'done' }); // The job is paused with a notice; no wrap-up call, since no model can run.
     } else if (!abort.signal.aborted) {
       // The step cap: one more call with tools off, so the model writes what is done and what is next.
       // A tool call in that reply is ignored. A failed call is not an error here: the notice still shows.
