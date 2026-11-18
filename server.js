@@ -22,7 +22,8 @@ import { capEffort, effortPrompt, LADDER, GUIDE_PROMPT } from './lib/levels.js';
 // A message that only says to carry on. It keeps the grade of the turn it continues.
 import { CONTINUE } from './lib/markers.js';
 import { mergeSettings } from './lib/settings.js';
-import { contextSize, fitMessages, foundSoFar, withExtraContext } from './lib/contextsize.js';
+import { contextSize, fitMessages, foundSoFar, withExtraContext, WRAP_UP_NOTE } from './lib/contextsize.js';
+import { RepeatGuard, repeatNote } from './lib/repeatguard.js';
 import { cleanCrews, nextWorker, pickCrew, providerOf } from './lib/crew.js';
 import { MAX_HANDONS, PART_TIME_MS, WORKER_REFUSAL, WORKER_TOOL_LIMIT, createGate, mergeBlock, newTeamPart, parseSplit, splitPrompt, workerSystem, workerTask, workerToolAllowed, READ_FILE_TOOLS, READ_FIRST } from './lib/teamrun.js';
 import { AttachmentError, MAX_UPLOAD_BYTES, createAttachmentStore } from './lib/attachments.js';
@@ -365,8 +366,27 @@ async function runTool(chat, workspace, raw, turn, emit, signal, options = {}) {
   const call = parseToolCall(raw);
   const part = { t: 'tool', id: randomUUID(), name: call.name ?? 'unknown', args: call.args ?? {}, summary: call.name ?? 'Invalid tool call', status: 'running', result: '', ...(options.sub ? { agent: options.sub.agent.name } : {}) };
   turn.parts.push(part);
+  // An exact repeat of a call already made in this turn is not run again (see lib/repeatguard.js).
+  const guard = options.sub ? null : repeatGuardFor(turn);
+  const repeat = guard && !call.error ? guard.check(call.name, call.args) : null;
+  if (repeat) {
+    part.summary = `Repeat of step ${repeat.step}: ${String(call.name).slice(0, 60)}`;
+    part.status = 'ok';
+    part.result = repeatNote(repeat.step);
+    emit({ type: 'tool_start', id: part.id, name: part.name, args: part.args, summary: part.summary, kind: 'read', approval: false });
+    emit({ type: 'tool_result', id: part.id, status: part.status, result: part.result });
+    return part;
+  }
   await runCall(call, part, chat, workspace, turn, emit, signal, options);
+  if (guard && !call.error) guard.after(call.name, call.args, turn.parts.filter((p) => p.t === 'tool' && !p.agent).length, part.status === 'ok');
   return part;
+}
+
+// One guard for each turn, kept out of the saved chat.
+const repeatGuards = new WeakMap();
+function repeatGuardFor(turn) {
+  if (!repeatGuards.has(turn)) repeatGuards.set(turn, new RepeatGuard());
+  return repeatGuards.get(turn);
 }
 
 async function runCall(call, part, chat, workspace, turn, emit, signal, { sub = null, onUsage = null }) {
@@ -1100,7 +1120,8 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
   let teamBlock = '';
   let handoffBlock = '';
 
-  async function modelStep() {
+  // wrapUp: the last call at the step cap. It is told tools are off, and any call it makes is ignored.
+  async function modelStep({ wrapUp = false } = {}) {
     stepStarted = Date.now();
     const markers = new MarkerStream();
     const step = new AbortController();
@@ -1119,7 +1140,7 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
     const asked = chat.messages.findLast((m) => m.role === 'user')?.parts.filter((p) => p.t === 'text').map((p) => p.text).join(' ') ?? '';
     const messages = fitMessages({
       system,
-      messages: withExtraContext(toModelMessages(chat.messages, files, { trimOld: !!settings.saveTokens, pageQuery: asked }), teamBlock, handoffBlock),
+      messages: withExtraContext(toModelMessages(chat.messages, files, { trimOld: !!settings.saveTokens, pageQuery: asked, markRequest: true }), teamBlock, handoffBlock, ...(wrapUp ? [WRAP_UP_NOTE] : [])),
       size: await modelContext(provider.id, model),
     }).messages;
     const take = (events) => {
@@ -1330,7 +1351,23 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
       if (!turn.parts.some((p) => p.t !== 'thinking')) throw new ProviderError(`${provider.name} returned an empty reply.`);
       emit({ type: 'done' });
     } else if (!abort.signal.aborted) {
-      throw new ProviderError(`Stopped after ${MAX_STEPS} tool steps. Send "continue" to keep going.`);
+      // The step cap: one more call with tools off, so the model writes what is done and what is next.
+      // A tool call in that reply is ignored. A failed call is not an error here: the notice still shows.
+      if (!unattended) {
+        emit({ type: 'step' });
+        try {
+          await modelStep({ wrapUp: true });
+        } catch (err) {
+          if (!(err instanceof ProviderError) || abort.signal.aborted) throw err;
+        }
+        closeThinking();
+        await pendingWrites;
+        await save();
+      }
+      if (!abort.signal.aborted) {
+        onNotice(`Stopped after ${MAX_STEPS} tool steps. Send "continue" to keep going.`);
+        emit({ type: 'done' });
+      }
     }
   } catch (err) {
     const known = err instanceof ProviderError;
