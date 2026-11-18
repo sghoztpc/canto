@@ -30,10 +30,33 @@ function approveJobPlan(id) {
 }
 
 // The job strip above the thread: shown while the open chat has a job checklist.
+let jobWatch = null;
 function refreshJob() {
+  clearTimeout(jobWatch);
   const id = state.chat?.id;
   if (!id) { renderJob($('job-strip'), null); return; }
-  api(`chats/${id}/job`).then(({ job }) => { if (state.chat?.id === id) renderJob($('job-strip'), job, { onApprove: () => approveJobPlan(id) }); }).catch(() => {});
+  api(`chats/${id}/job`).then(({ job }) => {
+    if (state.chat?.id !== id) return;
+    renderJob($('job-strip'), job, { onApprove: () => approveJobPlan(id) });
+    // While a job works, the server starts the rounds itself, so look again now and then.
+    if (job && ['working', 'approved', 'reviewing'].includes(job.state)) jobWatch = setTimeout(() => followJob(id), 4000);
+  }).catch(() => {});
+}
+
+// A round the server started by itself: pick the chat up and follow it like a reply this page did not start.
+async function followJob(id) {
+  if (state.chat?.id !== id) return;
+  if (!currentBusy()) {
+    const fresh = await api(`chats/${id}`).catch(() => null);
+    if (fresh?.busy && state.chat?.id === id && !currentBusy()) {
+      Object.assign(state.chat, fresh);
+      renderHeader();
+      renderThread();
+      startPoll(state.chat);
+      setStreaming(true);
+    }
+  }
+  refreshJob();
 }
 
 // ---------------------------------------------------------------- api
@@ -930,7 +953,7 @@ function renderUser(message) {
     else if (part.t === 'file') bubble.append(fileChip(part));
     else if (part.t === 'text') bubble.append(el('span', { className: 'user-text', textContent: part.display ?? part.text, title: part.display ? 'Sent with this plugin\'s full prompt' : '' }));
   }
-  const node = el('div', { className: 'msg user' }, bubble, messageActions(message));
+  const node = el('div', { className: message.auto ? 'msg user auto' : 'msg user' }, bubble, messageActions(message));
   if (message.id) node.dataset.mid = message.id;
   return node;
 }
@@ -1709,6 +1732,7 @@ function startPoll(chat) {
       }
       if (!fresh.busy) {
         refreshChatList();
+        refreshJob(); // A job's next round may start by itself.
         return;
       }
     }

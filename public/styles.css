@@ -926,3 +926,6 @@ body.autohide-top #side-panel { top: 0; }
 .crew-btn:hover:not(:disabled) { background: var(--active); color: var(--ink); }
 .crew-btn:disabled { opacity: .35; cursor: default; }
 .crew-add { max-width: 220px; }
+
+/* The server's own "Next round" message in a job chat: small and quiet. */
+.msg.user.auto { opacity: .55; font-size: 12px; }

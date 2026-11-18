@@ -25,8 +25,10 @@ import { mergeSettings } from './lib/settings.js';
 import { contextSize, fitMessages, foundSoFar, withExtraContext, WRAP_UP_NOTE } from './lib/contextsize.js';
 import { RepeatGuard, repeatNote } from './lib/repeatguard.js';
 import { roleReady, planWriter, noModelNotice, nextInRole } from './lib/roles.js';
-import { runJobTool, jobSummary, readJob, removeJob, progressOf, scoreOf, beginPlanning, setJobState } from './lib/jobs.js';
+import { runJobTool, jobSummary, readJob, removeJob, progressOf, scoreOf, beginPlanning, setJobState, recordReview, addItems, setLocked, MAX_ITEMS } from './lib/jobs.js';
 import { PLANNING_PROMPT, PLAN_REFUSAL, isApproval, refusedWhilePlanning, startsJob } from './lib/jobstate.js';
+import { AUTO_DELAY_MS, AUTO_TEXT, LOCK_REFUSAL, autoGuard, computeLocks, decideAfterReview, detectOutputs, isLocked, reviewOutputs, scorecardMessage, sourcesFromMessages } from './lib/jobloop.js';
+import { loadStandard } from './lib/standards.js';
 import { cleanCrews, nextWorker, pickCrew, providerOf } from './lib/crew.js';
 import { MAX_HANDONS, PART_TIME_MS, WORKER_REFUSAL, WORKER_TOOL_LIMIT, createGate, mergeBlock, newTeamPart, parseSplit, splitPrompt, workerSystem, workerTask, workerToolAllowed, READ_FILE_TOOLS, READ_FIRST, FINDINGS_REFUSAL, findingsDirOf, findingsFiles, writeFinding } from './lib/teamrun.js';
 import { AttachmentError, MAX_UPLOAD_BYTES, createAttachmentStore } from './lib/attachments.js';
@@ -417,6 +419,11 @@ async function runCall(call, part, chat, workspace, turn, emit, signal, { sub = 
     if (call.error) throw new ToolError(call.error);
     // Until the user approves the plan, only reading tools run (lib/jobstate.js).
     if (!sub && refusedWhilePlanning(call.name) && (await readJob(dataPath('jobs'), chat.id).catch(() => null))?.state === 'planning') throw new ToolError(PLAN_REFUSAL);
+    // A file that passed review is locked: no writing or editing it (lib/jobloop.js computeLocks).
+    if ((call.name === 'write_file' || call.name === 'edit_file') && workspace?.length && typeof call.args?.path === 'string') {
+      const locked = (await readJob(dataPath('jobs'), chat.id).catch(() => null))?.locked;
+      if (isLocked(locked, workspace[0], call.args.path)) throw new ToolError(LOCK_REFUSAL);
+    }
     if (sub &&!sub.agent.tools.includes(call.name)) {
       throw new ToolError(isDelegate
         ? 'Subagents cannot delegate. Do the work yourself, or report what is missing.'
@@ -561,6 +568,128 @@ async function pickRole(role) {
   return ready[0] ? { provider: ready[0].provider, model: ready[0].model } : null;
 }
 const chatHasJob = async (chat) => !!(await readJob(dataPath('jobs'), chat.id).catch(() => null));
+
+// ---------------------------------------------------------------- the review loop (Phase 5)
+// After a turn in a job chat the server decides what comes next, with no model turn of its own:
+//   every item ticked -> state reviewing -> the review runs -> done | working (fixes added) | asking | stopped
+//   items still open  -> after a short wait, the next round starts by itself ("Next round: ...")
+// The pure rules are in lib/jobloop.js (autoGuard, decideAfterReview, computeLocks, nextStall).
+
+const autoJobs = new Map(); // chat id -> {count, errorsInRow, idleTurns, stopped, timer}
+function autoState(chatId) {
+  if (!autoJobs.has(chatId)) autoJobs.set(chatId, { count: 0, errorsInRow: 0, idleTurns: 0, stopped: false, timer: null });
+  return autoJobs.get(chatId);
+}
+const forgetAuto = (chatId) => { clearTimeout(autoJobs.get(chatId)?.timer); autoJobs.delete(chatId); };
+
+// A small assistant message in the chat, from the server (the review's scorecard, a pause).
+function serverSays(chat, text, extra = {}) {
+  chat.messages.push({ id: randomUUID(), at: Date.now(), role: 'assistant', parts: [{ t: 'text', text }], ...extra });
+  chat.updated = Date.now();
+}
+
+// After a turn ends. info: {aborted, errored, auto, toolCalls}.
+async function jobFollowUp(chat, info) {
+  const st = autoState(chat.id);
+  if (info.aborted) { st.stopped = true; return; } // Stop pauses the rounds until the user sends something.
+  st.errorsInRow = info.errored ? st.errorsInRow + 1 : 0;
+  if (info.auto) st.idleTurns = info.toolCalls === 0 ? st.idleTurns + 1 : 0;
+  const job = await readJob(dataPath('jobs'), chat.id).catch(() => null);
+  if (!job || chat.busy) return;
+  if (job.state === 'working' && !info.errored && job.items.length && job.items.every((i) => i.done)) {
+    await runJobReview(chat);
+    return;
+  }
+  scheduleAuto(chat);
+}
+
+// The next round starts by itself after a short wait, if the guards still allow it then.
+function scheduleAuto(chat) {
+  const st = autoState(chat.id);
+  clearTimeout(st.timer);
+  st.timer = setTimeout(() => { st.timer = null; startAuto(chat).catch((err) => console.error('Next round failed:', err.message)); }, AUTO_DELAY_MS);
+  st.timer.unref?.();
+}
+
+const quietResponse = () => ({ writableEnded: false, headersSent: false, writeHead() {}, write() {}, end() { this.writableEnded = true; }, on() {} });
+
+async function startAuto(chat) {
+  const st = autoState(chat.id);
+  if (!chats.includes(chat)) return;
+  const job = await readJob(dataPath('jobs'), chat.id).catch(() => null);
+  if (!job) return;
+  const guard = autoGuard({
+    state: job.state, itemsOpen: job.items.filter((i) => !i.done).length, itemsTotal: job.items.length,
+    busy: !!chat.busy || runningTurns.size >= MAX_RUNNING, stopped: st.stopped,
+    approvalPending: [...pendingApprovals.values()].some((p) => p.chatId === chat.id),
+    errorsInRow: st.errorsInRow, idleTurns: st.idleTurns, autoTurns: st.count,
+  });
+  if (guard.stop) {
+    await setJobState(dataPath('jobs'), chat.id, 'stopped').catch(() => {});
+    serverSays(chat, `The job stopped: ${guard.why}. Send a message to carry on.`);
+    await save();
+    return;
+  }
+  if (!guard.start) return;
+  st.count++;
+  await runTurn(null, quietResponse(), chat, { text: AUTO_TEXT, provider: chat.provider, model: chat.model, auto: true });
+}
+
+// Every item is ticked: the review. It runs in the server (not as a model turn): structure checks in
+// code, then the reviewer model judges each output folder. The scorecard goes in the job file.
+async function runJobReview(chat) {
+  if (chat.busy) return;
+  const dir = dataPath('jobs');
+  chat.busy = true;
+  const abort = new AbortController();
+  runningTurns.set(chat.id, abort);
+  const st = autoState(chat.id);
+  let carryOn = false;
+  try {
+    await setJobState(dir, chat.id, 'reviewing');
+    const reviewer = await pickRole('reviewer');
+    if (!reviewer) {
+      serverSays(chat, 'No reviewer model can run now; the review waits. Send a message to try again.');
+      return;
+    }
+    const root = [chat.workspace, ...allowedFolders].find(Boolean);
+    const job = await readJob(dir, chat.id);
+    const { outputs, detected } = await detectOutputs(root, job.outputs);
+    const within = (id) => outputs.some((o) => {
+      const abs = path.resolve(root, id);
+      return abs.endsWith('.md') && path.dirname(abs) === path.resolve(root, o.path);
+    });
+    const sources = sourcesFromMessages(chat.messages, { exclude: within });
+    const { results, failures, usage, filesByOutput } = await reviewOutputs({
+      root, outputs, provider: providers[reviewer.provider], model: reviewer.model, sources, signal: abort.signal,
+      loadStandard: (name) => loadStandard(name, { dataDir: dataPath('') }),
+    });
+    if (failures.length) {
+      // A review that could not run is not a pass, and it is not a round: the state stays `reviewing`.
+      serverSays(chat, `The review could not run: ${failures.map((f) => `${f.output || 'output'}: ${f.error}`).join('; ')}. Send a message to try again.`);
+      return;
+    }
+    const note = detected ? `No output folder was declared, so these folders were reviewed: ${outputs.map((o) => o.path).join(', ')}.` : '';
+    const card = await recordReview(dir, chat.id, { results, usage, note });
+    const after = await readJob(dir, chat.id);
+    const decision = decideAfterReview({ card, existing: after.items.filter((i) => !i.done).map((i) => i.text), capacity: MAX_ITEMS - after.items.length });
+    if (decision.fixes.length) await addItems(dir, chat.id, decision.fixes);
+    await setLocked(dir, chat.id, computeLocks(card, filesByOutput));
+    await setJobState(dir, chat.id, decision.state);
+    serverSays(chat, scorecardMessage(card, decision, { note }), { provider: reviewer.provider, model: reviewer.model, review: true });
+    carryOn = decision.state === 'working';
+  } catch (err) {
+    if (abort.signal.aborted) { st.stopped = true; serverSays(chat, 'The review was stopped.'); } else {
+      console.error('Review failed:', err.message);
+      serverSays(chat, `The review failed: ${String(err.message).slice(0, 160)}. Send a message to try again.`);
+    }
+  } finally {
+    chat.busy = false;
+    runningTurns.delete(chat.id);
+    await save();
+    if (carryOn && !st.stopped) scheduleAuto(chat);
+  }
+}
 
 // Which of a role's models can run now. Claude is skipped while a Claude limit is high, so the
 // subagents leave the main model its room.
@@ -1051,7 +1180,8 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
     }
     const hasText = typeof text === 'string' && text.trim();
     if (!hasText && !files.length) return sendJson(res, 400, { error: 'Message is empty.' });
-    chat.messages.push({ id: randomUUID(), at: Date.now(), role: 'user', parts: [...files, ...(hasText ? [{ t: 'text', text, ...(display ? { display } : {}), ...(usedSkill ? { skill: usedSkill } : {}) }] : [])] });
+    // body.auto: the server's own "next round" message in a job chat (shown small); see startAuto.
+    chat.messages.push({ id: randomUUID(), at: Date.now(), role: 'user', ...(body.auto === true ? { auto: true } : {}), parts: [...files, ...(hasText ? [{ t: 'text', text, ...(display ? { display } : {}), ...(usedSkill ? { skill: usedSkill } : {}) }] : [])] });
     if (chat.messages.length === 1) chat.title = (hasText ? (display ?? text).trim().replace(/\s+/g, ' ') : files[0].name).slice(0, 42);
   }
   chat.provider = providerId;
@@ -1061,6 +1191,12 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
   // Registered before the first await, so two quick sends cannot both pass the limit.
   const abort = new AbortController();
   runningTurns.set(chat.id, abort);
+  // A turn the user starts resets the automatic rounds' limits; a pending "next round" is cancelled.
+  const rounds = autoState(chat.id);
+  clearTimeout(rounds.timer);
+  rounds.timer = null;
+  if (body.auto !== true) Object.assign(rounds, { count: 0, errorsInRow: 0, idleTurns: 0, stopped: false });
+  let errored = false; // The turn ended in an error: the runner counts these.
   await save();
 
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
@@ -1313,6 +1449,10 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
     } else if (jobNow?.state === 'approved') {
       await setJobState(dataPath('jobs'), chat.id, 'working');
       onNotice('Plan approved. Working on the checklist.');
+    } else if (jobNow?.state === 'reviewing' || (['done', 'stopped'].includes(jobNow?.state) && body.auto !== true)) {
+      // A message while the review waits, or after the job finished or stopped: back to work. When every
+      // item is ticked, the review runs again after this turn.
+      await setJobState(dataPath('jobs'), chat.id, 'working');
     }
   }
   // A big request starts a job in the planning state, so even the planning turn is a job chat.
@@ -1488,6 +1628,7 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
       }
     }
   } catch (err) {
+    errored = true;
     const known = err instanceof ProviderError;
     if (!known) console.error(err);
     const rest = known && cooldowns.note(turn.provider, turn.model, err);
@@ -1502,6 +1643,11 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
     if (!turn.parts.length) chat.messages.splice(chat.messages.indexOf(turn), 1);
     chat.updated = Date.now();
     await save();
+    // In a job chat the server decides what comes next: the review, or the next round (see jobFollowUp).
+    if (!unattended) {
+      void jobFollowUp(chat, { aborted: abort.signal.aborted, errored, auto: body.auto === true, toolCalls: turn.parts.filter((p) => p.t === 'tool' && !p.agent).length })
+        .catch((err) => console.error('Job follow-up failed:', err.message));
+    }
     res.end();
   }
 }
@@ -1966,12 +2112,15 @@ async function route(req, res) {
     if (!job) return sendJson(res, 404, { error: 'This chat has no job.' });
     if (job.state !== 'planning') return sendJson(res, 409, { error: `The plan is not waiting for approval (the job is ${job.state}).` });
     await setJobState(dataPath('jobs'), chat.id, 'approved');
+    // The approval starts the rounds: the first one begins by itself in a moment.
+    Object.assign(autoState(chat.id), { count: 0, errorsInRow: 0, idleTurns: 0, stopped: false });
+    scheduleAuto(chat);
     return sendJson(res, 200, { ok: true, state: 'approved' });
   }
   if (segments[2] === 'job' && req.method === 'GET') {
     const job = await readJob(dataPath('jobs'), chat.id).catch(() => null);
     if (!job) return sendJson(res, 200, { job: null });
-    return sendJson(res, 200, { job: { title: job.title, state: job.state,...progressOf(job), ...(scoreOf(job) ? { review: scoreOf(job) } : {}), next: job.items.filter((i) => !i.done).slice(0, 3).map((i) => i.text) } });
+    return sendJson(res, 200, { job: { title: job.title, state: job.state, ...progressOf(job), busy: !!chat.busy, auto: !!autoJobs.get(chat.id)?.timer, ...(scoreOf(job) ? { review: scoreOf(job) } : {}), next: job.items.filter((i) => !i.done).slice(0, 3).map((i) => i.text) } });
   }
 
   // Side chat: a quick question beside the chat, answered by the Light class's models from the
@@ -2136,6 +2285,10 @@ async function route(req, res) {
   }
 
   if (segments[2] === 'stop' && req.method === 'POST') {
+    const rounds = autoState(chat.id);
+    rounds.stopped = true; // Stop also pauses the automatic rounds.
+    clearTimeout(rounds.timer);
+    rounds.timer = null;
     const running = runningTurns.get(chat.id);
     if (!running) return sendJson(res, 404, { error: 'This chat is not working.' });
     running.abort();
@@ -2178,6 +2331,7 @@ async function route(req, res) {
     chats = chats.filter((c) => c !== chat);
     await save();
     await removeOrphanedFiles(chat.messages);
+    forgetAuto(chat.id);
     await removeJob(dataPath('jobs'), chat.id).catch((err) => console.error('Could not delete the job:', err.message)); // Its checklist file and folder.
     return sendJson(res, 200, { ok: true });
   }
