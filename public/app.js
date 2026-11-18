@@ -9,6 +9,7 @@ import { contextFill } from './pace.js';
 import { countChanges, diffLines, fileChanges, hunks } from './diff.js';
 import { startTeamClock, teamCard } from './teamcard.js';
 import { renderJob } from './jobcard.js';
+import { blockersCard } from './blockerscard.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => {
@@ -39,21 +40,21 @@ function refreshJob() {
     if (state.chat?.id !== id) return;
     renderJob($('job-strip'), job, { onApprove: () => approveJobPlan(id) });
     // While a job works, the server starts the rounds itself, so look again now and then.
-    if (job && ['working', 'approved', 'reviewing'].includes(job.state)) jobWatch = setTimeout(() => followJob(id), 4000);
+    if (job && ['working', 'approved', 'reviewing', 'asking'].includes(job.state)) jobWatch = setTimeout(() => followJob(id, job), 4000);
   }).catch(() => {});
 }
 
 // A round the server started by itself: pick the chat up and follow it like a reply this page did not start.
-async function followJob(id) {
+async function followJob(id, job) {
   if (state.chat?.id !== id) return;
-  if (!currentBusy()) {
+  // A round the server started, or a message it added (the scorecard, the blocker card): pick the chat up.
+  if (!currentBusy() && (job?.busy || job?.messages !== state.chat.messages.length)) {
     const fresh = await api(`chats/${id}`).catch(() => null);
-    if (fresh?.busy && state.chat?.id === id && !currentBusy()) {
+    if (fresh && state.chat?.id === id && !currentBusy()) {
       Object.assign(state.chat, fresh);
       renderHeader();
       renderThread();
-      startPoll(state.chat);
-      setStreaming(true);
+      if (fresh.busy) { startPoll(state.chat); setStreaming(true); }
     }
   }
   refreshJob();
@@ -929,6 +930,11 @@ function renderAssistant(message) {
       box.append(progressNote(part));
     } else if (part.t === 'team') {
       box.append(teamCard(part));
+    } else if (part.t === 'blockers') {
+      box.append(blockersCard(part, {
+        onSignin: (item) => api('access/signin', { method: 'POST', body: { url: item.url, chatId: state.chat?.id } }),
+        onAnswer: (item, answer) => api(`chats/${state.chat.id}/job/blocker`, { method: 'POST', body: { url: item.url, answer } }),
+      }));
     } else if (part.t === 'artifact' && part.id) {
       box.append(artifactCard(part));
     }

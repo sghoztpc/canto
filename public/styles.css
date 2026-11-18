@@ -929,3 +929,16 @@ body.autohide-top #side-panel { top: 0; }
 
 /* The server's own "Next round" message in a job chat: small and quiet. */
 .msg.user.auto { opacity: .55; font-size: 12px; }
+
+/* The blocker card: every blocked source, with buttons. */
+.blockers-card { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--glass); }
+.blockers-head { font-size: 12.5px; font-weight: 600; color: var(--muted); margin-bottom: 6px; overflow-wrap: anywhere; }
+.blocker-item { padding: 8px 0; border-top: 1px solid var(--line); }
+.blocker-item:first-of-type { border-top: 0; }
+.blocker-url { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.blocker-why { font-size: 12.5px; color: var(--muted); margin: 2px 0 6px; }
+.blocker-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.blocker-button { padding: 3px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--hover); color: var(--ink); font-size: 12.5px; font-weight: 600; }
+.blocker-button:disabled { opacity: .5; }
+.blocker-status { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+.blocker-status.error { color: #e5484d; }

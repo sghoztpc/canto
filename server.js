@@ -3,7 +3,7 @@
 
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile, rename, mkdir, appendFile, stat, rm } from 'node:fs/promises';
+import { readFile, writeFile, rename, mkdir, appendFile, stat, rm, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCooldowns, restLabel } from './lib/cooldowns.js';
@@ -25,7 +25,8 @@ import { mergeSettings } from './lib/settings.js';
 import { contextSize, fitMessages, foundSoFar, withExtraContext, WRAP_UP_NOTE } from './lib/contextsize.js';
 import { RepeatGuard, repeatNote } from './lib/repeatguard.js';
 import { roleReady, planWriter, noModelNotice, nextInRole } from './lib/roles.js';
-import { runJobTool, jobSummary, readJob, removeJob, progressOf, scoreOf, beginPlanning, setJobState, recordReview, addItems, setLocked, upsertSource, sourcesInventory, MAX_ITEMS } from './lib/jobs.js';
+import { runJobTool, jobSummary, readJob, removeJob, progressOf, scoreOf, beginPlanning, setJobState, recordReview, addItems, setLocked, upsertSource, sourcesInventory, setAnswer, updateScorecardChecks, MAX_ITEMS } from './lib/jobs.js';
+import { ANSWERS, afterAnswer, applySkips, blockerCard, blockerItems, cardText, checksAfterSkip, lastCardKey, retryItems, shouldPostCard, unansweredBlocked } from './lib/blockers.js';
 import { PLANNING_PROMPT, PLAN_REFUSAL, isApproval, refusedWhilePlanning, startsJob } from './lib/jobstate.js';
 import { AUTO_DELAY_MS, AUTO_TEXT, LOCK_REFUSAL, autoGuard, computeLocks, decideAfterReview, detectOutputs, isLocked, reviewOutputs, scorecardMessage, sourcesFromMessages } from './lib/jobloop.js';
 import { loadStandard } from './lib/standards.js';
@@ -584,6 +585,56 @@ function autoState(chatId) {
 }
 const forgetAuto = (chatId) => { clearTimeout(autoJobs.get(chatId)?.timer); autoJobs.delete(chatId); };
 
+// The blocker card: every blocked source nobody has answered, once. The same set is not posted again (the key of
+// the last card in the chat says what it was). It does not change the job's state: the review decides `asking`.
+async function postBlockerCard(chat, job) {
+  const items = blockerItems(job.sources);
+  if (!shouldPostCard(items, lastCardKey(chat.messages))) return false; // Nothing blocked, or this very set is already on a card.
+  const drop = dropDirOf(chat.id);
+  if (drop) await mkdir(drop, { recursive: true }).catch(() => {});
+  const card = blockerCard(job.sources, drop);
+  chat.messages.push({ id: randomUUID(), at: Date.now(), role: 'assistant', parts: [{ t: 'text', text: cardText(card) }, card], blockers: true });
+  chat.updated = Date.now();
+  await save();
+  return true;
+}
+
+// The user answered for one blocked source (a card button, or the sign-in window closing). The answer goes in
+// the job file; a skip marks the checks that source blocked as resolved; a sign-in or dropped files add a
+// "try again" item. When the job was asking and nothing is left unanswered it moves on: done if every blocked
+// check was skipped, otherwise back to work.
+async function applyBlockerAnswer(chat, url, answer) {
+  if (!ANSWERS.includes(answer)) throw new ToolError(`"answer" must be one of: ${ANSWERS.join(', ')}.`);
+  const dir = dataPath('jobs');
+  if (answer === 'dropped') {
+    const drop = dropDirOf(chat.id);
+    const files = drop ? await readdir(drop).catch(() => []) : [];
+    if (!files.length) throw new ToolError(`The drop folder is empty. Put the files in ${drop} first, then press the button.`);
+  }
+  await setAnswer(dir, chat.id, url, answer);
+  // The card on the screen shows the answer too.
+  for (const m of chat.messages) for (const p of m.parts ?? []) if (p.t === 'blockers') for (const item of p.items) if (item.url === url) item.answer = answer;
+  let job = await readJob(dir, chat.id);
+  if (answer === 'skip' && job.scorecard) {
+    await updateScorecardChecks(dir, chat.id, checksAfterSkip(job.scorecard.checks, job.sources, url));
+  }
+  if (answer !== 'skip') {
+    const open = new Set(job.items.filter((i) => !i.done).map((i) => i.text));
+    const retry = retryItems(job.sources.filter((x) => x.url === url)).filter((t) => !open.has(t));
+    if (retry.length && job.items.length + retry.length <= MAX_ITEMS) await addItems(dir, chat.id, retry);
+  }
+  job = await readJob(dir, chat.id);
+  const move = afterAnswer({ state: job.state, sources: job.sources, checks: job.scorecard?.checks ?? [] });
+  if (move.next) {
+    await setJobState(dir, chat.id, move.next);
+    serverSays(chat, move.say);
+  }
+  chat.updated = Date.now();
+  await save();
+  Object.assign(autoState(chat.id), { count: 0, errorsInRow: 0, idleTurns: 0, stopped: false });
+  scheduleAuto(chat); // The guards decide whether a round starts.
+}
+
 // A small assistant message in the chat, from the server (the review's scorecard, a pause).
 function serverSays(chat, text, extra = {}) {
   chat.messages.push({ id: randomUUID(), at: Date.now(), role: 'assistant', parts: [{ t: 'text', text }], ...extra });
@@ -598,6 +649,7 @@ async function jobFollowUp(chat, info) {
   if (info.auto) st.idleTurns = info.toolCalls === 0 ? st.idleTurns + 1 : 0;
   const job = await readJob(dataPath('jobs'), chat.id).catch(() => null);
   if (!job || chat.busy) return;
+  if (job.state === 'working') await postBlockerCard(chat, job); // Blocked sources nobody has answered: one card, only when the set changed.
   if (job.state === 'working' && !info.errored && job.items.length && job.items.every((i) => i.done)) {
     await runJobReview(chat);
     return;
@@ -691,7 +743,7 @@ async function noteSource(chat, call, out, workspace) {
 // again. Canto does not touch the page: the user types the password, in their own window.
 let signinChild = null;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function startSignin(url) {
+async function startSignin(url, chatId = null) {
   if (signinChild) return { status: 409, error: 'A sign-in window is already open. Finish there, or close it, first.' };
   let target;
   try { target = new URL(String(url ?? '')); } catch { return { status: 400, error: 'Enter a full web address.' }; }
@@ -712,6 +764,9 @@ async function startSignin(url) {
       if (signinChild !== child) return;
       signinChild = null;
       if (config.enabled) connectors.start(config);
+      // The window is closed: the user signed in (or tried to). Canto tries the source again.
+      const chat = chats.find((c) => c.id === chatId);
+      if (chat) applyBlockerAnswer(chat, String(url), 'signed-in').catch(() => applyBlockerAnswer(chat, target.href, 'signed-in').catch(() => {}));
     };
     child.on('exit', done);
     child.on('error', done);
@@ -759,13 +814,19 @@ async function runJobReview(chat) {
       return;
     }
     const note = detected ? `No output folder was declared, so these folders were reviewed: ${outputs.map((o) => o.path).join(', ')}.` : '';
-    const card = await recordReview(dir, chat.id, { results, usage, note });
+    const card = await recordReview(dir, chat.id, { results: applySkips(results, job.sources), usage, note });
     const after = await readJob(dir, chat.id);
     const decision = decideAfterReview({ card, existing: after.items.filter((i) => !i.done).map((i) => i.text), capacity: MAX_ITEMS - after.items.length });
     if (decision.fixes.length) await addItems(dir, chat.id, decision.fixes);
     await setLocked(dir, chat.id, computeLocks(card, filesByOutput));
+    // Only blocked checks are left: the user is asked, once, on a card. With nothing to ask about, the job stops
+    // and the scorecard says why (a blocked check that no recorded source explains).
+    const asking = decision.state === 'asking';
+    const toAsk = asking ? blockerItems(after.sources) : [];
+    if (asking && !toAsk.length && !unansweredBlocked(after.sources).length) decision.state = 'stopped';
     await setJobState(dir, chat.id, decision.state);
     serverSays(chat, scorecardMessage(card, decision, { note }), { provider: reviewer.provider, model: reviewer.model, review: true });
+    if (decision.state === 'asking') await postBlockerCard(chat, after);
     carryOn = decision.state === 'working';
   } catch (err) {
     if (abort.signal.aborted) { st.stopped = true; serverSays(chat, 'The review was stopped.'); } else {
@@ -2031,7 +2092,8 @@ async function route(req, res) {
   // ------------------------------------------------ connectors
   // The sign-in window for a blocked source: POST /api/access/signin {url}.
   if (segments[0] === 'access' && segments[1] === 'signin' && req.method === 'POST') {
-    const result = await startSignin((await readJson(req)).url);
+    const body = await readJson(req);
+    const result = await startSignin(body.url, typeof body.chatId === 'string' ? body.chatId : null);
     return sendJson(res, result.status, result.error ? { error: result.error } : { ok: true });
   }
 
@@ -2215,10 +2277,22 @@ async function route(req, res) {
     scheduleAuto(chat);
     return sendJson(res, 200, { ok: true, state: 'approved' });
   }
+  // POST /job/blocker {url, answer}: the buttons of the blocker card.
+  if (segments[2] === 'job' && segments[3] === 'blocker' && req.method === 'POST') {
+    const body = await readJson(req);
+    if (typeof body.url !== 'string' || !(await readJob(dataPath('jobs'), chat.id).catch(() => null))) return sendJson(res, 404, { error: 'That source is not in this chat\'s job.' });
+    try {
+      await applyBlockerAnswer(chat, body.url, body.answer);
+    } catch (err) {
+      if (!(err instanceof ToolError)) throw err;
+      return sendJson(res, 400, { error: err.message });
+    }
+    return sendJson(res, 200, { ok: true });
+  }
   if (segments[2] === 'job' && req.method === 'GET') {
     const job = await readJob(dataPath('jobs'), chat.id).catch(() => null);
     if (!job) return sendJson(res, 200, { job: null });
-    return sendJson(res, 200, { job: { title: job.title, state: job.state, ...progressOf(job), busy: !!chat.busy, auto: !!autoJobs.get(chat.id)?.timer, ...(scoreOf(job) ? { review: scoreOf(job) } : {}), next: job.items.filter((i) => !i.done).slice(0, 3).map((i) => i.text) } });
+    return sendJson(res, 200, { job: { title: job.title, state: job.state, ...progressOf(job), busy: !!chat.busy, messages: chat.messages.length, auto: !!autoJobs.get(chat.id)?.timer, ...(scoreOf(job) ? { review: scoreOf(job) } : {}), next: job.items.filter((i) => !i.done).slice(0, 3).map((i) => i.text) } });
   }
 
   // Side chat: a quick question beside the chat, answered by the Light class's models from the

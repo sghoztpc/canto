@@ -194,8 +194,8 @@ test('upsertSource adds a line for each address, and a later result replaces it'
   await upsertSource(d, ID, { url: 'https://drive.google.com/drive/folders/1AbC', state: 'open', note: 'resolved: read through the public route' });
   const job = await readJob(d, ID);
   assert.deepEqual(job.sources, [
-    { url: 'https://drive.google.com/drive/folders/1AbC', state: 'open', note: 'resolved: read through the public route' },
-    { url: 'https://a.example/x', state: 'open', note: 'read' },
+    { url: 'https://drive.google.com/drive/folders/1AbC', state: 'open', note: 'resolved: read through the public route', answer: '' },
+    { url: 'https://a.example/x', state: 'open', note: 'read', answer: '' },
   ]);
   assert.match(await readFile(path.join(d, `${ID}.md`), 'utf8'), /## Sources\n- https:\/\/drive\.google\.com\/drive\/folders\/1AbC \| open \| resolved: read through the public route\n- https:\/\/a\.example\/x \| open \| read\n/);
   await rm(path.dirname(d), { recursive: true });
@@ -208,7 +208,7 @@ test('sources survive every other edit, round-trip through the file, and reject 
   await setLocked(d, ID, ['M01.md']);
   await recordReview(d, ID, { results: [{ id: 'C01', status: 'pass' }] });
   const job = await readJob(d, ID);
-  assert.deepEqual(job.sources, [{ url: 'https://a.example/x?a=1&b=2', state: 'bot-wall', note: 'has / a bar and newline' }]);
+  assert.deepEqual(job.sources, [{ url: 'https://a.example/x?a=1&b=2', state: 'bot-wall', note: 'has / a bar and newline', answer: '' }]);
   assert.deepEqual(parseJob(formatJob(job)), job);
   await assert.rejects(() => upsertSource(d, ID, { url: '', state: 'open' }), ToolError);
   await assert.rejects(() => upsertSource(d, ID, { url: 'https://a.example', state: 'maybe' }), ToolError);
