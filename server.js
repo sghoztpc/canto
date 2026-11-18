@@ -1155,7 +1155,7 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
     const asked = chat.messages.findLast((m) => m.role === 'user')?.parts.filter((p) => p.t === 'text').map((p) => p.text).join(' ') ?? '';
     const messages = fitMessages({
       system,
-      messages: withExtraContext(toModelMessages(chat.messages, files, { trimOld: !!settings.saveTokens, pageQuery: asked, markRequest: true }), teamBlock, handoffBlock, jobBlock, await jobChecklistBlock(), ...(wrapUp ? [WRAP_UP_NOTE] : [])),
+      messages: withExtraContext(toModelMessages(chat.messages, files, { trimOld: !!settings.saveTokens, trimWithin: !!settings.saveTokens, pageQuery: asked, markRequest: true }), teamBlock, handoffBlock, jobBlock, await jobChecklistBlock(), ...(wrapUp ? [WRAP_UP_NOTE] : [])),
       size: await modelContext(provider.id, model),
     }).messages;
     const take = (events) => {
