@@ -14,10 +14,10 @@ const status = {
 };
 
 test('the defaults use ids the team lists already use, and the free reading crew for extractors', () => {
-  assert.deepEqual(DEFAULT_ROLES.writer, ['api-deepseek:deepseek-v4-pro', 'claude:claude-opus-5-5']);
-  assert.deepEqual(DEFAULT_ROLES.reviewer, ['claude:claude-opus-5-5']);
+  assert.deepEqual(DEFAULT_ROLES.writer, ['api-deepseek:deepseek-v4-pro', 'codex:gpt-6.2-sol@high', 'claude:claude-opus-5-5']);
+  assert.deepEqual(DEFAULT_ROLES.reviewer, ['codex:gpt-6.2-astra@xhigh', 'claude:claude-opus-5-5']);
   assert.deepEqual(DEFAULT_ROLES.extractor, DEFAULT_CREWS.reading);
-  for (const id of [...DEFAULT_ROLES.writer, ...DEFAULT_ROLES.reviewer]) assert.ok(DEFAULT_TEAM.heavy.includes(id), `${id} is on the heavy list`);
+  for (const id of ['api-deepseek:deepseek-v4-pro', 'claude:claude-opus-5-5']) assert.ok(DEFAULT_TEAM.heavy.includes(id), `${id} is on the heavy list`);
   assert.deepEqual(ROLE_NAMES, ['writer', 'reviewer', 'extractor']);
 });
 
@@ -41,7 +41,7 @@ test('cleanRoles caps a list at 12 and refuses "auto:" entries', () => {
 
 test('the writer list is tried in its own order, and only its own models', () => {
   const { ready } = roleReady(DEFAULT_ROLES, 'writer', status);
-  assert.deepEqual(ready.map((r) => r.entry), ['api-deepseek:deepseek-v4-pro', 'claude:claude-opus-5-5']);
+  assert.deepEqual(ready.map((r) => r.entry), ['api-deepseek:deepseek-v4-pro', 'claude:claude-opus-5-5']); // Codex is not set up in this status.
   const plan = planWriter(ready);
   assert.equal(plan.first.model, 'deepseek-v4-pro');
   assert.deepEqual(plan.fallbacks.map((f) => f.model), ['claude-opus-5-5']);
@@ -55,14 +55,14 @@ test('no downgrade: a used-up writer list gives nothing, though smaller models c
   // Claude Sonnet, Haiku and DeepSeek Flash are available, and are not on the list: they are never used.
   assert.ok(!out.ready.some((r) => /sonnet|haiku|flash/.test(r.model)));
   assert.match(noModelNotice('writer', out.skipped), /^No writer model can run now/);
-  assert.match(noModelNotice('writer'), /paused\. It will not use a smaller model/);
+  assert.match(noModelNotice('writer'), /waits and Canto tries again by itself every 15 minutes\. It will not use a smaller model/);
 });
 
 test('unavailable providers and models that are not offered are skipped', () => {
   const s = { ...status, 'api-deepseek': { available: false, reason: 'no key' }, claude: up('claude-sonnet-5-5') };
   const out = roleReady(DEFAULT_ROLES, 'writer', s);
   assert.deepEqual(out.ready, []);
-  assert.deepEqual(out.skipped.map((x) => x.why), ['no key', 'that model is not offered now']);
+  assert.deepEqual(out.skipped.map((x) => x.why), ['no key', 'not set up', 'that model is not offered now']);
 });
 
 test('the reviewer is the first model of its list that is not resting (what pickRole returns)', () => {

@@ -8,7 +8,8 @@ export function jobLine(job) {
   const next = (job.next ?? []).slice(0, 3);
   const review = job.review ? ` · Round ${job.review.round} · ${job.review.passed}/${job.review.total} checks passed` : '';
   const state = job.state === 'planning' ? ' · plan waiting for approval' : job.state === 'approved' ? ' · Plan approved — send any message to start' : '';
-  return `${job.title}${state}${review} · ${job.done}/${job.total} done${next.length ? ` · next: ${next.join(' · ')}` : job.total ? ' · all done' : ''}`;
+  const wait = job.wait?.text ? ` · ${job.wait.text}` : ''; // A job waiting for a writer or reviewer says when it tries again.
+  return `${job.title}${state}${wait}${review} · ${job.done}/${job.total} done${next.length ? ` · next: ${next.join(' · ')}` : job.total ? ' · all done' : ''}`;
 }
 
 // onApprove: called when the Approve plan button is pressed (only shown while the job is in planning).

@@ -26,10 +26,12 @@ import { mergeSettings } from './lib/settings.js';
 import { contextSize, fitMessages, foundSoFar, withExtraContext, WRAP_UP_NOTE } from './lib/contextsize.js';
 import { RepeatGuard, repeatNote } from './lib/repeatguard.js';
 import { roleReady, planWriter, noModelNotice, nextInRole } from './lib/roles.js';
+import { WAIT_MS, REVIEW_WAIT_NOTICE, waitNotice, waitView } from './lib/jobwait.js';
 import { runJobTool, jobSummary, readJob, removeJob, progressOf, scoreOf, beginPlanning, setJobState, recordReview, addItems, setLocked, upsertSource, sourcesInventory, setAnswer, updateScorecardChecks, MAX_ITEMS } from './lib/jobs.js';
 import { ANSWERS, afterAnswer, applySkips, blockerCard, blockerItems, cardText, checksAfterSkip, lastCardKey, retryItems, shouldPostCard, unansweredBlocked } from './lib/blockers.js';
 import { PLANNING_PROMPT, PLAN_REFUSAL, isApproval, refusedWhilePlanning, startsJob } from './lib/jobstate.js';
-import { AUTO_DELAY_MS, AUTO_TEXT, LOCK_REFUSAL, autoGuard, computeLocks, decideAfterReview, detectOutputs, isLocked, reviewOutputs, scorecardMessage, sourcesFromMessages } from './lib/jobloop.js';
+import { probeSources, PROBE_FAILED, PROBE_TOOL } from './lib/probe.js';
+import { AUTO_DELAY_MS, AUTO_TEXT, LOCK_REFUSAL, autoGuard, computeLocks, decideAfterReview, detectOutputs, failUnvisited, isLocked, reviewOutputs, scorecardMessage, sourcesFromMessages } from './lib/jobloop.js';
 import { loadStandard } from './lib/standards.js';
 import { classify, finalUrlOf, hostOf, originalOf, sourceUrl, resolveOrder, blockedNote, readRegistry, noteWorked, knownRoute, playwrightPathFromCommand } from './lib/access.js';
 import { cleanCrews, nextWorker, pickCrew, providerOf } from './lib/crew.js';
@@ -585,7 +587,7 @@ async function roleCandidates(role) {
 // review loop, Phase 5) uses pickRole('reviewer').
 async function pickRole(role) {
   const { ready } = await roleCandidates(role);
-  return ready[0] ? { provider: ready[0].provider, model: ready[0].model } : null;
+  return ready[0] ? { provider: ready[0].provider, model: ready[0].model, effort: ready[0].effort } : null;
 }
 const chatHasJob = async (chat) => !!(await readJob(dataPath('jobs'), chat.id).catch(() => null));
 
@@ -600,7 +602,32 @@ function autoState(chatId) {
   if (!autoJobs.has(chatId)) autoJobs.set(chatId, { count: 0, errorsInRow: 0, idleTurns: 0, stopped: false, timer: null });
   return autoJobs.get(chatId);
 }
-const forgetAuto = (chatId) => { clearTimeout(autoJobs.get(chatId)?.timer); autoJobs.delete(chatId); };
+const forgetAuto = (chatId) => { clearTimeout(autoJobs.get(chatId)?.timer); clearTimeout(autoJobs.get(chatId)?.wait?.timer); autoJobs.delete(chatId); };
+
+// A job that cannot move because no writer or reviewer can run waits, and tries again every 15 minutes. The chat
+// gets one message when the wait starts (st.noticed); the wait shows on the job strip, and nothing more is posted.
+function armWait(chat, kind) {
+  const st = autoState(chat.id);
+  clearTimeout(st.wait?.timer);
+  const timer = setTimeout(() => { retryWait(chat).catch((err) => console.error('Job retry failed:', err.message)); }, WAIT_MS);
+  timer.unref?.();
+  st.wait = { kind, next: Date.now() + WAIT_MS, timer };
+}
+function clearWait(chat, kind) {
+  const st = autoState(chat.id);
+  if (st.wait && (!kind || st.wait.kind === kind)) { clearTimeout(st.wait.timer); st.wait = null; }
+  if (kind) (st.noticed ??= {})[kind] = false;
+}
+async function retryWait(chat) {
+  const st = autoState(chat.id);
+  const wait = st.wait;
+  if (!wait || !chats.includes(chat)) return;
+  st.wait = null;
+  if (st.stopped) return; // The user pressed Stop.
+  if (chat.busy) { armWait(chat, wait.kind); return; }
+  if (wait.kind === 'review') await runJobReview(chat);
+  else { Object.assign(st, { errorsInRow: 0, idleTurns: 0 }); await startAuto(chat); }
+}
 
 // The blocker card: every blocked source nobody has answered, once. The same set is not posted again (the key of
 // the last card in the chat says what it was). It does not change the job's state: the review decides `asking`.
@@ -702,6 +729,18 @@ async function startAuto(chat) {
     return;
   }
   if (!guard.start) return;
+  if (chat.provider === 'auto') {
+    // No writer can run: wait quietly (one message, then the strip) instead of posting a round that cannot start.
+    const { ready, skipped } = await roleCandidates('writer');
+    if (!ready.length) {
+      const say = waitNotice(st.noticed, 'writer', noModelNotice('writer', skipped));
+      (st.noticed ??= {}).writer = true;
+      if (say) { serverSays(chat, say); await save(); }
+      armWait(chat, 'writer');
+      return;
+    }
+    clearWait(chat, 'writer');
+  }
   st.count++;
   await runTurn(null, quietResponse(), chat, { text: AUTO_TEXT, provider: chat.provider, model: chat.model, auto: true });
 }
@@ -753,6 +792,30 @@ async function noteSource(chat, call, out, workspace) {
   const hasBrowser = connectorConfigs.some((c) => c.name === 'browser-full' && c.enabled);
   const note = blockedNote({ url: original, state, order, dropDir: drop ?? '', signinOk: hasBrowser });
   if (!String(out.result).includes(`[Canto: ${original} is ${state}`)) out.result = `${out.result}\n\n${note}`;
+}
+
+// Before the first work round: every address still `unvisited` is opened once with the saved-profile browser
+// (the browser-full connector) and classified (lib/access.js), through the same path a model's read goes
+// (noteSource). A sign-in page becomes needs-login and reaches the blocker card. With the browser down the
+// address stays unvisited ("probe failed") and the model tries it itself.
+async function probeJobSources(chat, access, signal) {
+  const dir = dataPath('jobs');
+  const job = await readJob(dir, chat.id).catch(() => null);
+  if (!job) return 0;
+  const visit = async (url) => {
+    if (!connectors.has(PROBE_TOOL)) return { status: 'down', result: 'the browser-full connector is not running' };
+    try { return { status: 'ok', result: await connectors.call(PROBE_TOOL, { url }, signal) }; } catch (err) { return { status: 'error', result: String(err.message ?? err) }; }
+  };
+  const record = async (url, seen) => {
+    if (seen.status === 'down') {
+      await upsertSource(dir, chat.id, { url, state: 'unvisited', note: `${PROBE_FAILED}: ${String(seen.result).slice(0, 80)}` });
+      return;
+    }
+    await noteSource(chat, { name: PROBE_TOOL, args: { url } }, { status: seen.status, result: seen.result }, access);
+  };
+  const probed = await probeSources(job.sources, { visit, record });
+  if (probed.length && (await readJob(dir, chat.id).catch(() => null))) await postBlockerCard(chat, await readJob(dir, chat.id));
+  return probed.length;
 }
 
 // One sign-in window at a time. The browser connector is stopped (its profile cannot be open twice), a visible
@@ -807,30 +870,45 @@ async function runJobReview(chat) {
   let carryOn = false;
   try {
     await setJobState(dir, chat.id, 'reviewing');
-    const reviewer = await pickRole('reviewer');
-    if (!reviewer) {
-      serverSays(chat, 'No reviewer model can run now; the review waits. Send a message to try again.');
+    const { ready: reviewers } = await roleCandidates('reviewer');
+    if (!reviewers.length) {
+      const say = waitNotice(st.noticed, 'review', REVIEW_WAIT_NOTICE);
+      (st.noticed ??= {}).review = true;
+      if (say) serverSays(chat, say);
+      armWait(chat, 'review');
       return;
     }
+    clearWait(chat, 'review');
+    let reviewer = reviewers[0];
     const root = [chat.workspace, ...allowedFolders].find(Boolean);
     const job = await readJob(dir, chat.id);
-    const { outputs, detected } = await detectOutputs(root, job.outputs);
+    const { outputs, detected, expanded = [] } = await detectOutputs(root, job.outputs);
     const within = (id) => outputs.some((o) => {
       const abs = path.resolve(root, id);
       return abs.endsWith('.md') && path.dirname(abs) === path.resolve(root, o.path);
     });
     const sources = sourcesFromMessages(chat.messages, { exclude: within });
-    const { results, failures, usage, filesByOutput } = await reviewOutputs({
-      root, outputs, provider: providers[reviewer.provider], model: reviewer.model, sources, signal: abort.signal,
-      inventory: sourcesInventory(job.sources) || undefined, // The recorded inventory; else the reviewer sees what the job read.
-      loadStandard: (name) => loadStandard(name, { dataDir: dataPath('') }),
-    });
+    // The first reviewer that can run reviews. If its review fails (a limit, an unusable answer), the next one on the
+    // list tries; the failures reported are the last one's.
+    let reviewed;
+    for (const candidate of reviewers) {
+      reviewer = candidate;
+      reviewed = await reviewOutputs({
+        root, outputs, provider: providers[candidate.provider], model: candidate.model, effort: candidate.effort ?? 'high', sources, signal: abort.signal,
+        inventory: sourcesInventory(job.sources) || undefined, // The recorded inventory; else the reviewer sees what the job read.
+        loadStandard: (name) => loadStandard(name, { dataDir: dataPath('') }),
+      });
+      if (!reviewed.failures.length) break;
+    }
+    const { usage, filesByOutput, failures } = reviewed;
+    // A source nobody has visited yet means C13 (every readable source used) cannot pass.
+    const results = failUnvisited(reviewed.results, job.sources);
     if (failures.length) {
       // A review that could not run is not a pass, and it is not a round: the state stays `reviewing`.
       serverSays(chat, `The review could not run: ${failures.map((f) => `${f.output || 'output'}: ${f.error}`).join('; ')}. Send a message to try again.`);
       return;
     }
-    const note = detected ? `No output folder was declared, so these folders were reviewed: ${outputs.map((o) => o.path).join(', ')}.` : '';
+    const note = detected ? `No output folder was declared, so these folders were reviewed: ${outputs.map((o) => o.path).join(', ')}.` : expanded.length ? `These subject folders were not declared but hold notes, so they were reviewed too: ${expanded.join(', ')}.` : '';
     const card = await recordReview(dir, chat.id, { results: applySkips(results, job.sources), usage, note });
     const after = await readJob(dir, chat.id);
     const decision = decideAfterReview({ card, existing: after.items.filter((i) => !i.done).map((i) => i.text), capacity: MAX_ITEMS - after.items.length });
@@ -1618,9 +1696,11 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
       await setJobState(dataPath('jobs'), chat.id, 'approved');
       await setJobState(dataPath('jobs'), chat.id, 'working');
       onNotice('Plan approved. Working on the checklist.');
+      if (await probeJobSources(chat, access, abort.signal).catch(() => 0)) onNotice('Plan approved. The links were checked first; the work starts now.');
     } else if (jobNow?.state === 'approved') {
       await setJobState(dataPath('jobs'), chat.id, 'working');
       onNotice('Plan approved. Working on the checklist.');
+      if (await probeJobSources(chat, access, abort.signal).catch(() => 0)) onNotice('Plan approved. The links were checked first; the work starts now.');
     } else if (jobNow?.state === 'reviewing' || (['done', 'stopped'].includes(jobNow?.state) && body.auto !== true)) {
       // A message while the review waits, or after the job finished or stopped: back to work. When every
       // item is ticked, the review runs again after this turn.
@@ -1635,12 +1715,16 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
       onNotice('This is a big job, so it starts with a plan: the model asks its questions and shows a checklist, and you approve it before any work.');
     }
   };
+  let routeEffort = null; // The effort Auto chose, kept when a writer entry sets its own ("codex:...@high").
   let pausedNotice = ''; // Set when a job chat has no writer model left: the job pauses.
   // The job pauses: a visible message and a notice, no model call, and nothing smaller takes over.
   const pauseJob = (text) => {
     pausedNotice = text;
     onNotice(text);
     addEvent({ type: 'text', text });
+    // The job waits and Canto tries again every 15 minutes, with nothing more said in the chat.
+    (autoState(chat.id).noticed ??= {}).writer = true;
+    armWait(chat, 'writer');
   };
 
   try {
@@ -1656,7 +1740,9 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
           emit({ type: 'done' });
           return;
         }
-        Object.assign(route, { provider: writer.first.provider, model: writer.first.model, fallbacks: writer.fallbacks, by: 'the writer list', why: `${route.why}; job chat, so the writer list` });
+        clearWait(chat, 'writer');
+        routeEffort = route.effort;
+        Object.assign(route, { provider: writer.first.provider, model: writer.first.model, fallbacks: writer.fallbacks, by: 'the writer list', why: `${route.why}; job chat, so the writer list`, ...(writer.first.effort ? { effort: writer.first.effort } : {}) });
       }
       fallbacks = route.fallbacks ?? [];
       provider = providers[route.provider];
@@ -1747,6 +1833,7 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
         model = next.model;
         turn.provider = next.provider;
         turn.model = next.model;
+        if (jobChat && routeEffort) { effort = next.effort ?? routeEffort; turn.effort = effort; } // A writer entry's own effort goes with it.
         (turn.handoffs ??= []).push({ from, to: next.model, why: err.message.slice(0, 160) });
         onNotice(`${from} stopped (${err.message.slice(0, 120)}). Carrying on with ${next.model}.`);
         emit({ type: 'route', provider: next.provider, model: next.model, effort, step: turn.route?.step, cls: turn.route?.cls, why: `${turn.route?.why ?? ''}; ${from} hit a limit, so ${next.model} took over`, by: 'rotation' });
@@ -2312,7 +2399,7 @@ async function route(req, res) {
   if (segments[2] === 'job' && req.method === 'GET') {
     const job = await readJob(dataPath('jobs'), chat.id).catch(() => null);
     if (!job) return sendJson(res, 200, { job: null });
-    return sendJson(res, 200, { job: { title: job.title, state: job.state, ...progressOf(job), busy: !!chat.busy, messages: chat.messages.length, auto: !!autoJobs.get(chat.id)?.timer, ...(scoreOf(job) ? { review: scoreOf(job) } : {}), next: job.items.filter((i) => !i.done).slice(0, 3).map((i) => i.text) } });
+    return sendJson(res, 200, { job: { title: job.title, state: job.state, ...progressOf(job), busy: !!chat.busy, messages: chat.messages.length, auto: !!autoJobs.get(chat.id)?.timer, ...(autoJobs.get(chat.id)?.wait ? { wait: waitView(autoJobs.get(chat.id).wait) } : {}), ...(scoreOf(job) ? { review: scoreOf(job) } : {}), next: job.items.filter((i) => !i.done).slice(0, 3).map((i) => i.text) } });
   }
 
   // Side chat: a quick question beside the chat, answered by the Light class's models from the

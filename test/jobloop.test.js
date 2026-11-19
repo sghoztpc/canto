@@ -19,7 +19,7 @@ const put = async (dir, files) => { await mkdir(dir, { recursive: true }); for (
 test('declared outputs are used as they are', async () => {
   const root = await tmp();
   const r = await detectOutputs(root, [{ path: 'Marketing/', standard: 'course' }, { path: '.\\DPV', standard: 'course' }]);
-  assert.deepEqual(r, { outputs: [{ path: 'Marketing', standard: 'course' }, { path: 'DPV', standard: 'course' }], detected: false });
+  assert.deepEqual(r, { outputs: [{ path: 'Marketing', standard: 'course' }, { path: 'DPV', standard: 'course' }], detected: false, expanded: [] });
   await rm(root, { recursive: true });
 });
 
