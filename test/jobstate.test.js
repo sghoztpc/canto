@@ -35,6 +35,8 @@ test('a request starts a job at step 7 or over many sources, with a folder, and 
   assert.equal(startsJob({ step: 7, hasFolder: false }), false); // No folder: the job tool is not offered.
   assert.equal(startsJob({ step: 7, hasFolder: true, isContinue: true }), false);
   assert.equal(startsJob({}), false);
+  assert.equal(startsJob({ step: 4, sources: 2, hasFolder: true, text: 'Build a study course for my subject from these sources: https://x.y/z' }), true);
+  assert.equal(startsJob({ step: 4, hasFolder: true, text: 'Build me a small script' }), false);
 });
 
 // ---------------------------------------------------------------- the job file

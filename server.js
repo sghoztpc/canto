@@ -1708,7 +1708,7 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
   }
   // A big request starts a job in the planning state, so even the planning turn is a job chat.
   const beginJob = async (step) => {
-    if (jobChat || approvePlan || !startsJob({ step, sources: manySources(requestText), isContinue: CONTINUE.test(requestText.trim()), hasFolder: !!workspace })) return;
+    if (jobChat || approvePlan || !startsJob({ step, sources: manySources(requestText), text: requestText, isContinue: CONTINUE.test(requestText.trim()), hasFolder: !!workspace })) return;
     if (await beginPlanning(dataPath('jobs'), chat.id, requestText)) {
       jobChat = true;
       onNotice('This is a big job, so it starts with a plan: the model asks its questions and shows a checklist, and you approve it before any work.');
