@@ -199,7 +199,7 @@ test('the Google provider (api-geminiweb) is a keyless free preset on the local 
 
 test('the default team has no gemini: entry, and the grader list starts with Google after Groq', () => {
   for (const [role, list] of Object.entries(DEFAULT_TEAM)) if (Array.isArray(list)) assert.ok(!list.some((e) => e.startsWith('gemini:')), role);
-  assert.ok(DEFAULT_TEAM.router.includes('api-geminiweb:gemini-flash-lite'));
+  assert.ok(DEFAULT_TEAM.router.includes('api-geminiweb:gemini-4-hydrogen'));
 });
 
 test('the built-in providers are Claude only', () => {

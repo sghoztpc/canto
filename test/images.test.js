@@ -145,7 +145,7 @@ test('Google vision call sends the image as a data URL to the local proxy, with 
   assert.equal(seen.url, 'http://127.0.0.1:8081/v1/chat/completions');
   assert.equal(seen.init.headers.authorization, undefined);
   const body = JSON.parse(seen.init.body);
-  assert.equal(body.model, 'gemini-3.6-flash');
+  assert.equal(body.model, 'gemini-4-hydrogen');
   assert.match(body.messages[0].content[0].image_url.url, /^data:image\/png;base64,/);
   await assert.rejects(describeWithGoogle({ file: img, fetchFn, ensure: async () => 'gemini-web2api is not installed' }), /not installed/);
 });
