@@ -4,9 +4,10 @@ import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_TEAM, chainLabel, claudeLast, claudeLoad, parseEntry, resolveChain, validTeam } from '../lib/team.js';
-import { createApiStore, markerFromCall, toOpenAIMessages, usageFrom, validBaseUrl } from '../lib/apiproviders.js';
+import { PRESETS, createApiStore, markerFromCall, toOpenAIMessages, usageFrom, validBaseUrl } from '../lib/apiproviders.js';
 import { SEARCHER, agentReport, agentRole, agentsPrompt } from '../lib/agents.js';
 import { mergeSettings } from '../lib/settings.js';
+import { providers } from '../lib/providers.js';
 
 const status = {
   claude: { available: true, models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], defaultModel: 'claude-opus-5-5' },
@@ -188,9 +189,22 @@ test('a DeepSeek call written as name="X","args":{...} still runs', async () => 
   assert.deepEqual(JSON.parse(call.raw), { name: 'run_command', args: { command: 'dir' } });
 });
 
-test('Gemini only grades: it is on no work list, and first on the grading list', () => {
-  for (const role of ['light', 'standard', 'heavy']) assert.ok(!DEFAULT_TEAM[role].some((e) => e.startsWith('gemini:')), role);
-  assert.ok(DEFAULT_TEAM.router.some((e) => e.startsWith('gemini:')), 'Gemini is on the grading list');
+test('the Google provider (api-geminiweb) is a keyless free preset on the local proxy', () => {
+  const p = PRESETS.geminiweb;
+  assert.equal(p.name, 'Google');
+  assert.equal(p.keyless, true);
+  assert.equal(p.group, 'free');
+  assert.match(p.baseUrl, /^http:\/\/127\.0\.0\.1:8081\/v1$/);
+});
+
+test('the default team has no gemini: entry, and the grader list starts with Google after Groq', () => {
+  for (const [role, list] of Object.entries(DEFAULT_TEAM)) if (Array.isArray(list)) assert.ok(!list.some((e) => e.startsWith('gemini:')), role);
+  assert.ok(DEFAULT_TEAM.router.includes('api-geminiweb:gemini-flash-lite'));
+});
+
+test('the built-in providers are Claude only', () => {
+  assert.deepEqual(Object.keys(providers), ['claude']);
+  assert.equal('gemini' in providers, false);
 });
 
 test('the grader list has no paid provider and no Claude entry', () => {

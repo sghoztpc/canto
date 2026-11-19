@@ -167,19 +167,19 @@ test('a part that fails goes to the next crew model that is not resting, busy or
   assert.equal(ask({ resting: (p) => (p === 'api-groq' ? { why: 'x' } : null) }), 'api-kilo:kilo-auto/free');
 });
 
-test('the default crews: free models only, never Claude or Gemini', () => {
+test('the default crews: free models only, never Claude', () => {
   assert.deepEqual(Object.keys(DEFAULT_CREWS), CREW_JOBS);
   assert.deepEqual(CREW_JOBS, ['research', 'reading', 'code', 'writing']);
   assert.deepEqual(DEFAULT_CREWS.research.slice(0, 4), ['api-groq:openai/gpt-oss-120b', 'api-kilo:kilo-auto/free', 'omniroute:auto', 'api-llm7:gpt-oss:20b']);
   assert.deepEqual(DEFAULT_CREWS.code, ['api-kilo:kilo-auto/free', 'omniroute:auto', 'api-groq:openai/gpt-oss-120b']);
   assert.deepEqual(DEFAULT_CREWS.writing, ['omniroute:auto', 'api-kilo:kilo-auto/free', 'api-groq:openai/gpt-oss-120b']);
-  for (const list of Object.values(DEFAULT_CREWS)) for (const e of list) assert.ok(!/^(claude|gemini|api-deepseek):/.test(e), e);
+  for (const list of Object.values(DEFAULT_CREWS)) for (const e of list) assert.ok(!/^(claude|api-deepseek):/.test(e), e);
 });
 
-test('crews are kept and checked: unknown ids, Claude, Gemini and repeats are dropped', () => {
+test('crews are kept and checked: unknown ids, Claude and repeats are dropped', () => {
   assert.deepEqual(DEFAULT_SETTINGS.crews, DEFAULT_CREWS);
   assert.deepEqual(mergeSettings({}, {}, themes).crews, DEFAULT_CREWS);
-  const next = mergeSettings({}, { crews: { research: ['omniroute:auto', 'claude:claude-opus-5-5', 'gemini:gemini-3.8-flash', 'nonsense', 'omniroute:auto', 5, 'api-kilo:kilo-auto/free', 'auto:auto'], code: 'not a list', evil: ['x:y'] } }, themes);
+  const next = mergeSettings({}, { crews: { research: ['omniroute:auto', 'claude:claude-opus-5-5', 'nonsense', 'omniroute:auto', 5, 'api-kilo:kilo-auto/free', 'auto:auto'], code: 'not a list', evil: ['x:y'] } }, themes);
   assert.deepEqual(next.crews.research, ['omniroute:auto', 'api-kilo:kilo-auto/free']);
   assert.deepEqual(next.crews.code, DEFAULT_CREWS.code, 'a missing or broken list gets its default');
   assert.deepEqual(next.crews.reading, DEFAULT_CREWS.reading);

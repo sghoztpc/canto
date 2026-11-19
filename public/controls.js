@@ -18,12 +18,6 @@ const CLAUDE_NAMES = {
 const QUICK_CLAUDE = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
 const FAST_MODEL = 'claude-opus-5-5';
 
-// Gemini means "the twins", so its models are named after stars in that constellation:
-// Pollux, its brightest star, for Pro; its twin Castor for Flash; Alhena for Flash Lite;
-// and Wasat for the experimental Argon line. Only the display name changes. Requests use
-// the real model id, which shows when you hover over a name.
-const GEMINI_STARS = [[/flash-lite/, 'Alhena'], [/flash/, 'Castor'], [/pro/, 'Pollux'], [/argon/, 'Wasat']];
-
 export function prettyModel(id) {
   id = String(id);
   if (CLAUDE_NAMES[id]) return CLAUDE_NAMES[id];
@@ -31,43 +25,7 @@ export function prettyModel(id) {
   const codex = /^gpt-(\d+(?:\.\d+)*)-(astra|sol|terra|luna)$/.exec(id); // A Codex model: gpt-6.2-astra reads "Astra 6.2".
   if (codex) return `${codex[2][0].toUpperCase()}${codex[2].slice(1)} ${codex[1]}`;
   if (id.includes('/')) return id.split('/').at(-1).replace(/:free$/, ''); // An OmniRoute model.
-  const star = id.startsWith('gemini-') && GEMINI_STARS.find(([pattern]) => pattern.test(id))?.[1];
-  if (star) {
-    const version = id.match(/^gemini-(\d+(?:\.\d+)?)-/)?.[1];
-    return [star, version, id.endsWith('-preview') ? 'Preview' : null].filter(Boolean).join(' ');
-  }
   return id.split('-').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
-}
-
-const STAR_KINDS = { Alhena: 'Flash Lite', Castor: 'Flash', Pollux: 'Pro', Wasat: 'Argon' };
-
-// One group per star, with its versions newest first. "Latest" is whichever version Google
-// currently points that name at, and a preview sorts just after its stable release.
-export function geminiGroups(models) {
-  const groups = new Map();
-  for (const id of models) {
-    const name = GEMINI_STARS.find(([pattern]) => pattern.test(id))?.[1] ?? prettyModel(id);
-    const version = id.match(/^gemini-(\d+(?:\.\d+)?)-/)?.[1];
-    const preview = id.endsWith('-preview');
-    const label = [version ?? (id.endsWith('-latest') ? 'Latest' : null), preview ? 'Preview' : null].filter(Boolean).join(' ') || prettyModel(id);
-    if (!groups.has(name)) groups.set(name, { name, kind: STAR_KINDS[name] ?? null, versions: [] });
-    groups.get(name).versions.push({ id, label, rank: id.endsWith('-latest') ? Infinity : Number(version ?? 0), preview });
-  }
-  const order = Object.keys(STAR_KINDS);
-  const place = (name) => (order.includes(name) ? order.indexOf(name) : order.length);
-  for (const group of groups.values()) group.versions.sort((a, b) => b.rank - a.rank || a.preview - b.preview);
-  return [...groups.values()].sort((a, b) => place(a.name) - place(b.name));
-}
-
-// What to warn about, from how the model behaved the last time it was tried.
-export function modelCaution(health) {
-  switch (health?.status) {
-    case 'slow': return { chip: '⚠ Slow', title: `Took ${(health.ms / 1000).toFixed(1)} s to start the last time it was tried.` };
-    case 'busy': return { chip: '⚠ Busy', title: 'Google said this model was overloaded the last time it was tried. It may fail or take several tries.' };
-    case 'silent': return { chip: '⚠ May stall', title: 'This model did not answer in time the last time it was tried.' };
-    case 'limited': return { chip: '⚠ Rate limited', title: 'You hit a limit on this model the last time it was tried. Wait a little, or choose another.' };
-    default: return null;
-  }
 }
 
 export function formatReset(at, now = Date.now()) {
@@ -101,17 +59,16 @@ const EFFORTS = [
 export const codexFamilies = (p) => p?.families ?? [];
 export const effortLabel = (id) => EFFORTS.find((e) => e.id === id)?.label ?? id;
 
-// Gemini tops out at its "high" thinking level.
 export function effectiveEffort(provider, effort) {
   if (provider === 'auto') return null; // Auto picks the effort per message.
   if (provider === 'omniroute' || provider?.startsWith?.('api-')) return effort === 'xhigh' || effort === 'max' ? 'high' : effort;
-  return provider === 'gemini' && (effort === 'xhigh' || effort === 'max') ? 'high' : effort;
+  return effort;
 }
 
 // ---------------------------------------------------------------- model menu
 
 export function createModelMenu({ button, menu, getProviders, getSelection, select, getSettings, updateSettings, openSettings, getUsage, loadUsage, onClose }) {
-  let flyout = null; // 'effort', 'google', 'omniroute', 'codex', 'prov:<id>' or null.
+  let flyout = null; // 'effort', 'omniroute', 'codex', 'prov:<id>' or null.
   let hoverTimer = null;
   // Closing a panel redraws the rows, and a resting mouse then counts as hovering the new
   // one. So after Esc, hover waits until the mouse really moves.
@@ -125,11 +82,6 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
 
   const provider =(id) => getProviders().find((p) => p.id === id);
 
-  const groups = () => {
-    const gemini = provider('gemini');
-    return gemini?.available ? geminiGroups(gemini.models) : [];
-  };
-
   // The models that get their own row and number key. A star with several versions gets a
   // row that opens them instead.
   function quickModels() {
@@ -138,12 +90,11 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
     for (const model of QUICK_CLAUDE) {
       if (claude?.models.includes(model)) list.push({ provider: 'claude', model });
     }
-    return list; // Gemini models are all under the Google row.
+    return list; // Every other provider has a row of its own.
   }
 
   function usageHint() {
     const usage = getUsage();
-    if (getSelection().provider === 'gemini') return `${usage?.gemini?.requests ?? 0} today`;
     const windows = usage?.claude?.windows;
     return windows?.length ? windows.slice(0, 2).map((w) => `${w.percent}%`).join(' · ') : 'See details';
   }
@@ -195,33 +146,6 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
         onClick: async () => { await updateSettings({ effort: effort.id }); render(); focusIn(flyoutEl()); },
       }));
     }
-    if (sel.provider === 'gemini') {
-      panel.append(el('p', { className: 'menu-note', textContent: 'On Google models, Extra and Max work like High.' }));
-    }
-    return panel;
-  }
-
-  function googlePanel() {
-    const panel = el('div', { className: 'menu-panel flyout scrolling' });
-    panel.setAttribute('role', 'menu');
-    panel.setAttribute('aria-label', 'Google models');
-    panel.append(el('button', { type: 'button', className: 'menu-back', textContent: '‹ Back', onclick: () => openFlyout(null) }));
-    const health = provider('gemini')?.modelHealth ?? {};
-    let warned = false;
-    for (const group of groups()) {
-    panel.append(el('p', { className: 'menu-heading', textContent: group.kind ? `${group.name}: Gemini ${group.kind}` : group.name }));
-    for (const version of group.versions) {
-      const item = { provider: 'gemini', model: version.id };
-      const caution = modelCaution(health[version.id]);
-      warned ||= !!caution;
-      panel.append(row({
-        label: version.label, title: caution ? `${version.id}. ${caution.title}` : version.id,
-        chip: caution?.chip, warn: !!caution, role: 'menuitemradio', checked: isCurrent(item),
-        after: isCurrent(item) ? checkMark() : null, onClick: () => pickModel(item),
-      }));
-    }
-    }
-    panel.append(el('p', { className: 'menu-note', textContent: `${warned ? '⚠ shows how a version behaved last time. ' : ''}Only versions your key can use.` }));
     return panel;
   }
 
@@ -319,8 +243,6 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
 
     const claude = provider('claude');
     if (claude && !claude.available) main.append(el('p', { className: 'menu-note', textContent: `Claude: ${claude.reason}` }));
-    const gemini = provider('gemini');
-    if (gemini && !gemini.available) main.append(el('p', { className: 'menu-note', textContent: `Google: ${gemini.reason}` }));
     quickModels().forEach((item, index) => {
       main.append(row({
         label: prettyModel(item.model), role: 'menuitemradio', checked: isCurrent(item),
@@ -331,17 +253,6 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
         onClick: () => pickModel(item), onHover: () => hoverFlyout(null),
       }));
     });
-    // Google: every Gemini model, in one panel.
-    if (groups().length) {
-      const current = sel.provider === 'gemini' ? sel.model : null;
-      const count = groups().reduce((n, g) => n + g.versions.length, 0);
-      main.append(row({
-        label: 'Google', title: 'Gemini models', after: arrow(), popup: 'google',
-        hint: current ? `${prettyModel(current)} ✓` : `${count} models`,
-        onClick: () => openFlyout('google'), onHover: () => hoverFlyout('google'),
-      }));
-    }
-
     // OmniRoute's free models and combos, in a panel of their own, once its key works.
     const omni = provider('omniroute');
     if (omni?.available && omni.models.length) {
@@ -406,7 +317,7 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
 
     menu.replaceChildren(main);
     if (flyout) {
-      const panel = flyout === 'google' ? googlePanel() : flyout === 'effort' ? effortPanel() : flyout === 'omniroute' ? omniPanel() : flyout === 'codex' ? codexPanel() : flyout.startsWith('prov:') ? apiPanel(flyout.slice(5)) : null;
+      const panel = flyout === 'effort' ? effortPanel() : flyout === 'omniroute' ? omniPanel() : flyout === 'codex' ? codexPanel() : flyout.startsWith('prov:') ? apiPanel(flyout.slice(5)) : null;
       if (panel) {
         panel.onpointerenter = () => clearTimeout(hoverTimer);
         menu.append(panel);
@@ -568,7 +479,7 @@ export function createSettings({ dialog, getProviders, getSettings, updateSettin
       heading('This chat'),
       card(context),
       // The other models: OmniRoute's quota per account, Groq's limits, DeepSeek's balance, and the
-      // no-key free ones. (Gemini only grades now, so it is not measured here.)
+      // no-key free ones. 
       ...((() => { const other = providersCard(usage?.providers ?? []); return other ? [heading('Other models'), card(other)] : []; })()),
     ];
   }
@@ -751,7 +662,7 @@ export function createSettings({ dialog, getProviders, getSettings, updateSettin
     return `${providerName(entry.slice(0, at))}: ${prettyModel(entry.slice(at + 1))}`;
   };
 
-  // A list of models as small chips, tried from the left: Sonnet → DeepSeek → Gemini. Clicking
+  // A list of models as small chips, tried from the left: Sonnet → DeepSeek → Google. Clicking
   // a chip opens the editor for that list underneath.
   function chainRow(role, label, description) {
     const open = editing === role;
@@ -818,8 +729,8 @@ export function createSettings({ dialog, getProviders, getSettings, updateSettin
       chips.append(chip);
     });
     if (addingCrew === job) {
-      // Never Claude (the lead) or Gemini (weak with tools).
-      const options = modelOptions().filter(([v]) => !/^(claude|gemini|auto):/.test(v) && !list.includes(v));
+      // Never Claude (the lead).
+      const options = modelOptions().filter(([v]) => !/^(claude|auto):/.test(v) && !list.includes(v));
       const select = el('select', { className: 'set-select crew-add' }, el('option', { value: '', textContent: 'Choose a model…' }));
       select.setAttribute('aria-label', `Add a model to ${label}`);
       for (const [v, text] of options) select.append(el('option', { value: v, textContent: text }));

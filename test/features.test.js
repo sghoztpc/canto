@@ -219,21 +219,11 @@ test('an artifact page starts with its network lockdown, and times read naturall
 
 // ---------------------------------------------------------------- Gemini names
 
-test('Gemini models get star names, with versions kept', async () => {
+test('Gemini model ids read plainly (the star names went with the old Gemini provider)', async () => {
   const { prettyModel } = await import('../public/controls.js');
-  const names = {
-    'gemini-flash-lite-latest': 'Alhena',
-    'gemini-3.5-flash-lite': 'Alhena 3.5',
-    'gemini-flash-latest': 'Castor',
-    'gemini-3.8-flash': 'Castor 3.8',
-    'gemini-3-flash-preview': 'Castor 3 Preview',
-    'gemini-pro-latest': 'Pollux',
-    'gemini-3.1-pro-preview': 'Pollux 3.1 Preview',
-    'gemini-4-argon': 'Wasat 4',
-    'gemini-omni-unknown': 'Gemini Omni Unknown',
-    'claude-opus-5-5': 'Opus 5.5',
-  };
-  for (const [id, name] of Object.entries(names)) assert.equal(prettyModel(id), name, id);
+  assert.equal(prettyModel('gemini-3.6-flash'), 'Gemini 3.6 Flash');
+  assert.equal(prettyModel('gemini-flash-lite'), 'Gemini Flash Lite');
+  assert.equal(prettyModel('claude-opus-5-5'), 'Opus 5.5');
 });
 
 // ---------------------------------------------------------------- connectors

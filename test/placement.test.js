@@ -38,13 +38,13 @@ test('placeModels: small to light, research and reading; mid to standard, code a
   });
 });
 
-test('placeModels: at most 2 a list, in the order given; never Claude, Gemini or Fable; no router key', () => {
+test('placeModels: at most 2 a list, in the order given; never Claude or Fable; no router key', () => {
   const out = placeModels('api-test', ['a-mini', 'b-mini', 'c-mini', 'x-claude-flash', 'google/gemini-flash', 'fable-pro', 'd-pro', 'e-pro', 'f-pro', 'bad id-mini']);
   assert.deepEqual(out.light, ['api-test:a-mini', 'api-test:b-mini']);
   assert.deepEqual(out.crews.research, ['api-test:a-mini', 'api-test:b-mini']);
   assert.deepEqual(out.heavy, ['api-test:d-pro', 'api-test:e-pro']);
   assert.ok(!('router' in out));
-  for (const id of ['claude', 'gemini', 'auto']) assert.deepEqual(placeModels(id, ['m-mini']), placeModels('claude', []));
+  for (const id of ['claude', 'auto']) assert.deepEqual(placeModels(id, ['m-mini']), placeModels('claude', []));
 });
 
 const team = { ...DEFAULT_TEAM, light: ['mine:a'], standard: ['mine:b'], heavy: ['claude:claude-opus-5-5', 'mine:c'] };
@@ -108,7 +108,7 @@ test('the new presets: official free providers only, each with an address and a 
     assert.ok(p.note.split(/[.!?]\s/).length <= 2, `${id}: a short note`);
     assert.equal(apiGroup({ preset: id }), 'free', id);
   }
-  assert.deepEqual(Object.keys(PRESETS).filter((id) => PRESETS[id].keyless).sort(), ['kilo', 'llm7', 'ovh', 'pollinations']);
+  assert.deepEqual(Object.keys(PRESETS).filter((id) => PRESETS[id].keyless).sort(), ['geminiweb', 'kilo', 'llm7', 'ovh', 'pollinations']);
   assert.equal(PRESETS.cloudflare.baseUrl.includes('{ACCOUNT_ID}'), true);
   assert.deepEqual(PRESETS.cloudflare.fields.map((f) => f.label), ['Account ID']);
   for (const banned of ['electronhub', 'airforce', 'blaze', 'xkiro', 'unorouter', 'aclide']) assert.equal(banned in PRESETS, false);

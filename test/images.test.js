@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { access, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ImageError, VISION_MARK, ocrBudgetMs, describeWithGemini, ocrPaths, parseSections, readImages, renderSections } from '../lib/images.js';
+import { ImageError, VISION_MARK, ocrBudgetMs, describeWithGoogle, ocrPaths, parseSections, readImages, renderSections } from '../lib/images.js';
 import { TOOL_DOCS, TOOL_NAMES, prepareCall, ToolError } from '../lib/tools.js';
 import { blockedNote } from '../lib/access.js';
 
@@ -134,18 +134,20 @@ test('other file types are refused', async () => {
   await assert.rejects(readImages(txt, opts()), /read_images reads/);
 });
 
-test('Gemini call sends the image inline and never the key in the body', async () => {
+test('Google vision call sends the image as a data URL to the local proxy, with no key', async () => {
   const img = path.join(base, '2.png');
   await writeFile(img, 'png bytes');
   let seen;
-  const fetchFn = async (url, init) => { seen = { url, init }; return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'a described slide' }] } }] }) }; };
-  const text = await describeWithGemini({ file: img, key: 'test-key-123', fetchFn });
+  const fetchFn = async (url, init) => { seen = { url, init }; return { ok: true, json: async () => ({ choices: [{ message: { content: 'a described slide' } }] }) }; };
+  const ensure = async () => null;
+  const text = await describeWithGoogle({ file: img, fetchFn, ensure });
   assert.equal(text, 'a described slide');
-  assert.match(seen.url, /generateContent$/);
-  assert.equal(seen.init.headers['x-goog-api-key'], 'test-key-123');
-  assert.ok(!seen.init.body.includes('test-key-123'));
-  assert.equal(JSON.parse(seen.init.body).contents[0].parts[0].inlineData.mimeType, 'image/png');
-  await assert.rejects(describeWithGemini({ file: img, key: '', fetchFn }), /GEMINI_API_KEY is not set/);
+  assert.equal(seen.url, 'http://127.0.0.1:8081/v1/chat/completions');
+  assert.equal(seen.init.headers.authorization, undefined);
+  const body = JSON.parse(seen.init.body);
+  assert.equal(body.model, 'gemini-3.6-flash');
+  assert.match(body.messages[0].content[0].image_url.url, /^data:image\/png;base64,/);
+  await assert.rejects(describeWithGoogle({ file: img, fetchFn, ensure: async () => 'gemini-web2api is not installed' }), /not installed/);
 });
 
 test('read_images is a read tool that needs no approval and stays inside the folders', async () => {

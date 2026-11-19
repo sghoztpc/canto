@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { omniRouteEntries, deepSeekEntry, geminiEntry, readProviderUsage } from '../lib/providerusage.js';
+import { omniRouteEntries, deepSeekEntry, readProviderUsage } from '../lib/providerusage.js';
 
 test("OmniRoute's own quota becomes one entry per account, with what is left", () => {
   const limits = { caches: { abc12345: { quotas: {
@@ -17,23 +17,18 @@ test("OmniRoute's own quota becomes one entry per account, with what is left", (
   assert.deepEqual(omniRouteEntries({}, null), []);
 });
 
-test("DeepSeek's balance and Canto's Gemini count read as entries", () => {
+test("DeepSeek's balance reads as an entry", () => {
   const d = deepSeekEntry({ is_available: true, balance_infos: [{ currency: 'USD', total_balance: '4.20' }] });
   assert.match(d.note, /4\.20 USD/);
   assert.equal(d.exhausted, false);
   assert.equal(deepSeekEntry({ is_available: false, balance_infos: [] }).exhausted, true);
-  const g = geminiEntry({ requests: 7, resetsAt: 1, models: [{ id: 'flash', requests: 5, limit: 5 }, { id: 'lite', requests: 2, limit: null }], lastLimited: { model: 'flash' } });
-  assert.equal(g.lines[0].left, 0);
-  assert.equal(g.exhausted, true);
-  assert.match(g.note, /7 requests today.*flash/);
-  assert.equal(geminiEntry(null), null);
 });
 
 test('a source that fails shows its error and the others still come back', async () => {
-  const list = await readProviderUsage({ omniBase: 'http://127.0.0.1:1', omniKey: 'x', gemini: { requests: 0, models: [] } });
+  const list = await readProviderUsage({ omniBase: 'http://127.0.0.1:1', omniKey: 'x' });
   assert.equal(list[0].provider, 'omniroute');
   assert.match(list[0].note, /Could not read/);
-  assert.equal(list[1].provider, 'gemini');
+  assert.equal(list.length, 1);
 });
 
 test("Groq's limits from its reply headers show as a usage entry", async () => {

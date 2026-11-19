@@ -122,7 +122,7 @@ export function restingCard(resting = [], now = Date.now()) {
 }
 
 // The models other than Claude (server: lib/providerusage.js): OmniRoute's own quota per
-// account, DeepSeek's balance, and Canto's Gemini count. Each limit with a total gets a bar of
+// account, DeepSeek's balance, and the rate limits providers report. Each limit with a total gets a bar of
 // how much is LEFT. Null when there is nothing to show.
 export function providersCard(list = [], now = Date.now()) {
   if (!list.length) return null;

@@ -7,11 +7,12 @@ import { readFile, writeFile, rename, mkdir, appendFile, stat, rm, readdir } fro
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCooldowns, restLabel } from './lib/cooldowns.js';
-import { providers, ProviderError, setGeminiCacheFile, setUsageStore } from './lib/providers.js';
+import { providers, ProviderError, setUsageStore } from './lib/providers.js';
 import { createUsageStore } from './lib/usage.js';
 import { MarkerStream, parseToolCall, toModelMessages, buildSystemPrompt, describeConnectors, invokeToolCall, jsonToolCall } from './lib/markers.js';
 import { execute, prepareCall, resolveInside, snapshot, validateWorkspace, ToolError, shellName, TOOL_DOCS } from './lib/tools.js';
 import { readImages, ImageError } from './lib/images.js';
+import { setGeminiWebRoot, geminiWebInstalled } from './lib/geminiweb.js';
 import { agentReport, agentRole, agentSystem, agentsPrompt, loadAgents, mentionedAgent, routeMatches } from './lib/agents.js';
 import { PRESETS, API_PREFIX, createApiProvider, createApiStore, dropModelCache, publicView, dsmlToolCall, getRateLimits, setModelCacheFile, setRateLimitFile } from './lib/apiproviders.js';
 import { appendPlaced, dropProvider, placeModels } from './lib/placement.js';
@@ -105,13 +106,18 @@ async function saveSettings() {
 
 // Small JSON files kept beside the chats.
 const dataPath = (name) => path.join(ROOT, 'data', name);
-setGeminiCacheFile(dataPath('gemini-models.json'));
 setOmniRouteKeyFile(dataPath('omniroute.json'));
 providers.omniroute = omniroute;
 providers.codex = codex; // The Codex plan, through OmniRoute (lib/codex.js).
 
 // API providers (DeepSeek and any other OpenAI-style service), each one a provider of its own.
 const apiStore = createApiStore(dataPath('api-providers.json'));
+setGeminiWebRoot(ROOT); // The Google provider's proxy lives in tools/gemini-web2api (lib/geminiweb.js).
+// Default-enable: an install that has the proxy gets the Google provider without adding it by hand. Only
+// when it is missing from the list, so a provider removed in Settings comes back at the next start.
+if (await geminiWebInstalled(ROOT) && !(await apiStore.load()).some((c) => c.id === 'geminiweb')) {
+  await apiStore.add({ preset: 'geminiweb' }).catch((err) => console.error('Could not add the Google provider:', err.message));
+}
 await setRateLimitFile(dataPath('rate-limits.json'));
 await setModelCacheFile(dataPath('models-cache.json')); // Every provider's model list, read at most once a day.
 // The models Canto has already put in the team (data\placed.json), so one the user took out stays out.

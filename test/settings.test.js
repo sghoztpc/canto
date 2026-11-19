@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_SETTINGS, mergeSettings } from '../lib/settings.js';
-import { claudeCommand, claudeSupportsFast, geminiModelUsable, geminiThinkingLevel, refusedThinkingOption } from '../lib/providers.js';
+import { claudeCommand, claudeSupportsFast, refusedThinkingOption } from '../lib/providers.js';
 
 const themes = new Set(['ember', 'catppuccin-mocha']);
 
@@ -53,16 +53,6 @@ test('thinking never goes back to the model as part of the conversation', async 
   assert.doesNotMatch(JSON.stringify(out), /SECRET PLAN/);
 });
 
-test('a Gemini model is only hidden when the API clearly refuses it', () => {
-  assert.equal(geminiModelUsable(200), true);
-  assert.equal(geminiModelUsable(503, 'high demand'), true);
-  assert.equal(geminiModelUsable(429, 'Please retry in 20s. limit: 15'), true);
-  assert.equal(geminiModelUsable(429), true);
-  assert.equal(geminiModelUsable(429, 'Quota exceeded, limit: 0, model: gemini-pro'), false);
-  assert.equal(geminiModelUsable(404, 'no longer available to new users'), false);
-  assert.equal(geminiModelUsable(403), false);
-});
-
 test('the Claude command only carries known effort levels', () => {
   const base = { model: 'claude-opus-5-5', promptFile: 'p.txt' };
   for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) {
@@ -78,14 +68,6 @@ test('fast mode adds settings only when asked, and only Opus 5.5 supports it', (
   assert.match(claudeCommand({ ...base, settingsFile: 's.json' }), /--settings "s\.json"/);
   assert.equal(claudeSupportsFast('claude-opus-5-5'), true);
   assert.equal(claudeSupportsFast('claude-haiku-5-5'), false);
-});
-
-test('Gemini effort maps to its thinking levels, capped at high', () => {
-  assert.equal(geminiThinkingLevel('gemini-3.5-flash-lite', 'low'), 'low');
-  assert.equal(geminiThinkingLevel('gemini-flash-lite-latest', 'medium'), 'medium');
-  assert.equal(geminiThinkingLevel('gemini-3.5-flash', 'xhigh'), 'high');
-  assert.equal(geminiThinkingLevel('gemini-4-argon', 'max'), 'high');
-  assert.equal(geminiThinkingLevel('gemini-2.5-flash', 'high'), null);
 });
 
 test('"Auto-hide top bar" starts off and only takes true or false', () => {

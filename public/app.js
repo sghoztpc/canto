@@ -1507,7 +1507,7 @@ function renderMode() {
 
 async function setMode(mode) {
   if (!MODE_INFO[mode] || !state.chat || mode === chatMode()) return renderMode();
-  if (mode === 'bypass' && !confirm('Turn approvals off for this chat?\n\nThe model will edit files and run commands in your allowed folders without asking, including with Gemini. Only do this for work you would let it do unsupervised.')) return;
+  if (mode === 'bypass' && !confirm('Turn approvals off for this chat?\n\nThe model will edit files and run commands in your allowed folders without asking, including with any provider. Only do this for work you would let it do unsupervised.')) return;
   const previous = state.chat.mode;
   state.chat.mode = mode;
   delete state.chat.autoEdits;

@@ -9,11 +9,10 @@ import { parseTerminalMessage } from '../lib/terminal.js';
 
 // ---------------------------------------------------------------- GET /api/providers
 
-const names = { claude: 'Claude', gemini: 'Gemini', omniroute: 'OmniRoute', 'api-deepseek': 'DeepSeek', 'api-groq': 'Groq (free)', 'api-kilo': 'Kilo Code (free)', 'api-mine': 'My server' };
+const names = { claude: 'Claude', omniroute: 'OmniRoute', 'api-deepseek': 'DeepSeek', 'api-groq': 'Groq (free)', 'api-kilo': 'Kilo Code (free)', 'api-mine': 'My server' };
 const providers = Object.entries(names).map(([id, name]) => ({ id, name }));
 const status = {
   claude: { available: true, models: ['claude-opus-5-5'] },
-  gemini: { available: true, models: ['gemini-3.8-flash'] },
   omniroute: { available: true, models: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'] },
   'api-deepseek': { available: false, reason: 'Add your DeepSeek API key', models: [] },
   'api-groq': { available: true, models: ['x', 'y'] },
@@ -31,17 +30,16 @@ test('the provider list groups Claude, Free, Paid and Grading, and says what eac
   const list = buildProviderList({ providers, status, apiConfigs });
   const byId = Object.fromEntries(list.map((p) => [p.id, p]));
   assert.deepEqual(Object.fromEntries(list.map((p) => [p.id, p.group])), {
-    claude: 'claude', omniroute: 'free', 'api-groq': 'free', 'api-kilo': 'free', 'api-deepseek': 'paid', 'api-mine': 'paid', gemini: 'grading',
+    claude: 'claude', omniroute: 'free', 'api-groq': 'free', 'api-kilo': 'free', 'api-deepseek': 'paid', 'api-mine': 'paid',
   });
   assert.deepEqual(list.map((p) => p.group), [...list.map((p) => p.group)].sort((a, b) => GROUPS.indexOf(a) - GROUPS.indexOf(b)), 'rows come in group order');
-  assert.equal(byId.gemini.fact, 'Grading only');
   assert.equal(byId.omniroute.fact, '9 models · free');
   assert.equal(byId['api-groq'].fact, '2 models · free');
   assert.equal(byId['api-deepseek'].fact, 'Needs a key');
   assert.equal(byId['api-deepseek'].connected, false);
   assert.equal(byId.claude.connected, true);
   // Built-in rows have no actions; API providers can be removed, and re-keyed unless they need no key.
-  for (const id of ['claude', 'gemini', 'omniroute']) assert.deepEqual([byId[id].canChangeKey, byId[id].canRemove], [false, false], id);
+  for (const id of ['claude', 'omniroute']) assert.deepEqual([byId[id].canChangeKey, byId[id].canRemove], [false, false], id);
   assert.deepEqual([byId['api-groq'].canChangeKey, byId['api-groq'].canRemove], [true, true]);
   assert.deepEqual([byId['api-kilo'].canChangeKey, byId['api-kilo'].canRemove], [false, true], 'a keyless provider has no key to change');
   for (const p of list) {
