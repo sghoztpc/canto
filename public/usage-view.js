@@ -131,18 +131,19 @@ export function providersCard(list = [], now = Date.now()) {
     const m = Math.ceil((at - now) / 60_000);
     return m >= 60 ? `, resets in ${Math.floor(m / 60)} h ${m % 60} min` : `, resets in ${m} min`;
   };
-  // One row per source: its name, what is left, and one thin bar for its tightest limit. The
+  // One row per source: its name, its tag, and its most-used limit as "x% used" with one thin bar. The
   // details (every limit, every model) stay in the row's tooltip, not on screen.
+  const pctLeft = (l) => (l.total ? 100 - (l.used / l.total) * 100 : 100);
   const rows = list.map((p) => {
     const limited = p.lines.filter((l) => l.total).sort((a, b) => (a.left ?? 100) - (b.left ?? 100));
     const tight = limited[0];
     let status;
     if (p.exhausted) status = 'used up';
-    else if (tight) status = `${tight.total - tight.used}/${tight.total} left`;
+    else if (tight) status = `${Math.min(100, Math.max(0, Math.round(100 - (tight.left ?? pctLeft(tight)))))}% used`;
     else if (p.balance) status = p.balance;
     else if (p.requests !== undefined) status = `${p.requests} today`;
     else status = p.status ?? '';
-    const tip = [...limited.map((l) => `${l.label}: ${l.total - l.used} of ${l.total} left${until(l.resetAt)}`), p.note].filter(Boolean).join('\n');
+    const tip = [...limited.map((l) => `${l.label}: ${l.total - l.used} of ${l.total} left (${Math.round(100 - (l.left ?? pctLeft(l)))}% used)${until(l.resetAt)}`), p.note].filter(Boolean).join('\n');
     const row = el('div', { className: 'prov-row', title: tip },
       el('div', { className: 'prov-top' },
         el('span', { className: 'prov-name', textContent: p.name }),

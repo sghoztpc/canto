@@ -8,9 +8,9 @@ test("OmniRoute's own quota becomes one entry per account, with what is left", (
     free_rpm: { used: 2, total: 20, remainingPercentage: 90, resetAt: null, displayName: 'Per minute' },
     tokens: { unlimited: true },
   } } } };
-  const quota = { providers: [{ connectionId: 'abc12345', name: 'OpenRouter Primary' }] };
+  const quota = { providers: [{ connectionId: 'abc12345', name: 'someone@example.com', provider: 'openrouter' }] };
   const [e] = omniRouteEntries(limits, quota);
-  assert.equal(e.name, 'OpenRouter (OmniRoute)');
+  assert.equal(e.name, 'OpenRouter', 'named by the service, never the account');
   assert.equal(e.lines.length, 2); // The unlimited one is left out.
   assert.equal(e.lines[0].left, 0);
   assert.equal(e.exhausted, true);
@@ -50,4 +50,25 @@ test("Groq's limits from its reply headers show as a usage entry", async () => {
   assert.equal(rateLimitEntries({ 'api-groq': getRateLimits()['api-groq'] }, 1_000_000 + 100_000)[0].lines[0].used, 0);
   noteRateLimits('api-none', 'None', new Map(), 1); // No headers: nothing kept.
   assert.equal(getRateLimits()['api-none'], undefined);
+});
+
+test('OmniRoute rows are named by service: the Codex plan reads Codex, and no row name has an @', () => {
+  const limits = { caches: {
+    c1: { quotas: { session: { used: 10, total: 100, remainingPercentage: 90, resetAt: '2026-11-19T07:18:24.000Z' }, weekly: { used: 5, total: 100, remainingPercentage: 95 } } },
+    c2: { quotas: { free_daily: { used: 0, total: 50, displayName: 'Daily' } } },
+    c3: { quotas: { free_daily: { used: 0, total: 50 } } },
+    c4: { quotas: { free_daily: { used: 0, total: 50 } } },
+    c5: { quotas: { free_daily: { used: 0, total: 50 } } },
+  } };
+  const quota = { providers: [
+    { connectionId: 'c1', name: 'me@example.com', provider: 'codex' },
+    { connectionId: 'c2', name: 'OpenRouter Primary', provider: 'openrouter' },
+    { connectionId: 'c3', name: 'other@example.com', provider: 'openrouter' },
+    { connectionId: 'c4', name: 'third@example.com' }, // type unknown: never the account name
+  ] };
+  const rows = omniRouteEntries(limits, quota);
+  assert.deepEqual(rows.map((r) => r.name), ['Codex', 'OpenRouter', 'OpenRouter 2', 'OmniRoute account 4', 'OmniRoute account 5']);
+  assert.ok(rows.every((r) => !r.name.includes('@')));
+  assert.deepEqual([rows[0].provider, rows[0].tag, rows[1].provider], ['codex', 'plan', 'omniroute']);
+  assert.deepEqual(rows[0].lines.map((l) => l.label), ['Session', 'Weekly']);
 });
