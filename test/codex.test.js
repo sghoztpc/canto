@@ -80,3 +80,12 @@ test('streaming sends cx/<model>-<effort> to OmniRoute and no effort parameter',
     assert.ok(!('reasoning_effort' in sent[0]) && !('effort' in sent[0]));
   } finally { globalThis.fetch = realFetch; delete process.env.OMNIROUTE_API_KEY; }
 });
+
+test('classOf sorts Codex by family: Astra heavy, Sol and Terra standard, Luna light', async () => {
+  const { classOf } = await import('../lib/levels.js');
+  assert.equal(classOf('codex', 'gpt-6.2-astra'), 'heavy');
+  assert.equal(classOf('codex', 'gpt-6-astra'), 'heavy');
+  assert.equal(classOf('codex', 'gpt-6.2-sol'), 'standard');
+  assert.equal(classOf('codex', 'gpt-5.6-terra'), 'standard');
+  assert.equal(classOf('codex', 'gpt-6-luna'), 'light');
+});
