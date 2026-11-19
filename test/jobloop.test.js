@@ -257,6 +257,7 @@ test('autoGuard: when the server may start the next round by itself', () => {
   no({ busy: true }, /busy/);
   no({ stopped: true }, /Stop/);
   no({ approvalPending: true }, /approval/);
+  no({ blockerOpen: true }, /waiting for the user/);
   for (const state of ['planning', 'asking', 'done', 'stopped', 'reviewing']) no({ state }, new RegExp(state));
   no({ errorsInRow: 2 }, /error/);
   assert.equal(autoGuard({ ...ok, errorsInRow: 1 }).start, true); // One error is retried once.

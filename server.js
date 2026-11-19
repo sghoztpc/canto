@@ -719,6 +719,8 @@ async function startAuto(chat) {
     state: job.state, itemsOpen: job.items.filter((i) => !i.done).length, itemsTotal: job.items.length,
     busy: !!chat.busy || runningTurns.size >= MAX_RUNNING, stopped: st.stopped,
     approvalPending: [...pendingApprovals.values()].some((p) => p.chatId === chat.id),
+    // A sign-in card nobody answered yet: the job waits for the user instead of spending turns.
+    blockerOpen: (chat.messages.flatMap((m) => (m.parts ?? []).filter((p) => p.t === 'blockers')).at(-1)?.items ?? []).some((i) => !i.answer),
     errorsInRow: st.errorsInRow, idleTurns: st.idleTurns, autoTurns: st.count,
   });
   if (guard.stop) {
