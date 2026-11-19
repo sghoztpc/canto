@@ -28,6 +28,8 @@ export function prettyModel(id) {
   id = String(id);
   if (CLAUDE_NAMES[id]) return CLAUDE_NAMES[id];
   if (id === 'auto') return 'Auto';
+  const codex = /^gpt-(\d+(?:\.\d+)*)-(astra|sol|terra|luna)$/.exec(id); // A Codex model: gpt-6.2-astra reads "Astra 6.2".
+  if (codex) return `${codex[2][0].toUpperCase()}${codex[2].slice(1)} ${codex[1]}`;
   if (id.includes('/')) return id.split('/').at(-1).replace(/:free$/, ''); // An OmniRoute model.
   const star = id.startsWith('gemini-') && GEMINI_STARS.find(([pattern]) => pattern.test(id))?.[1];
   if (star) {
@@ -95,6 +97,8 @@ const EFFORTS = [
   { id: 'xhigh', label: 'Extra' },
   { id: 'max', label: 'Max', chip: '⚠ Uses limits much faster', warn: true },
 ];
+// The families of the Codex provider as the server listed them: [{ name, models: newest first }].
+export const codexFamilies = (p) => p?.families ?? [];
 export const effortLabel = (id) => EFFORTS.find((e) => e.id === id)?.label ?? id;
 
 // Gemini tops out at its "high" thinking level.
@@ -242,6 +246,29 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
     return panel;
   }
 
+  // Codex: one row per family (its newest version), older versions under More.
+  function codexPanel() {
+    const p = provider('codex');
+    const panel = el('div', { className: 'menu-panel flyout scrolling' });
+    panel.setAttribute('role', 'menu');
+    panel.setAttribute('aria-label', 'Codex models');
+    panel.append(el('button', { type: 'button', className: 'menu-back', textContent: '‹ Back', onclick: () => openFlyout(null) }));
+    panel.append(el('p', { className: 'menu-heading', textContent: 'Codex' }));
+    const add = (model, label) => {
+      const item = { provider: 'codex', model };
+      panel.append(row({ label, title: model, role: 'menuitemradio', checked: isCurrent(item), after: isCurrent(item) ? checkMark() : null, onClick: () => pickModel(item) }));
+    };
+    const families = codexFamilies(p);
+    for (const f of families) add(f.models[0], f.name);
+    const older = families.flatMap((f) => f.models.slice(1).map((m) => ({ f, m })));
+    if (older.length) {
+      panel.append(el('p', { className: 'menu-heading', textContent: 'More' }));
+      for (const { m } of older) add(m, prettyModel(m));
+    }
+    panel.append(el('p', { className: 'menu-note', textContent: 'Your Codex plan, through OmniRoute. The Effort setting picks the variant (for example gpt-6.2-astra-max).' }));
+    return panel;
+  }
+
   function apiPanel(id) {
     const p = provider(id);
     if (!p) return null;
@@ -327,6 +354,17 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
       }));
     }
 
+    // Codex, as its own row.
+    const cx = provider('codex');
+    if (cx?.available && cx.models?.length) {
+      const current = sel.provider === 'codex' ? sel.model : null;
+      main.append(row({
+        label: 'Codex', title: 'Your Codex plan, through OmniRoute', after: arrow(), popup: 'codex',
+        hint: current ? `${prettyModel(current)} ✓` : `${codexFamilies(cx).length} models`,
+        onClick: () => openFlyout('codex'), onHover: () => hoverFlyout('codex'),
+      }));
+    }
+
     for (const p of getProviders().filter((p) => p.id.startsWith('api-') && p.available && p.models.length)) {
       const current = sel.provider === p.id ? sel.model : null;
       main.append(row({
@@ -370,7 +408,7 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
     menu.replaceChildren(main);
     if (flyout) {
       const group = flyout === 'effort' ? null : groups().find((g) => `group:${g.name}` === flyout);
-      const panel = group ? versionsPanel(group) : flyout === 'effort' ? effortPanel() : flyout === 'omniroute' ? omniPanel() : flyout.startsWith('prov:') ? apiPanel(flyout.slice(5)) : null;
+      const panel = group ? versionsPanel(group) : flyout === 'effort' ? effortPanel() : flyout === 'omniroute' ? omniPanel() : flyout === 'codex' ? codexPanel() : flyout.startsWith('prov:') ? apiPanel(flyout.slice(5)) : null;
       if (panel) {
         panel.onpointerenter = () => clearTimeout(hoverTimer);
         menu.append(panel);

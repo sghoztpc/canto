@@ -49,6 +49,7 @@ import { MODES, decide, isReadOnlyConnectorTool, modeOf, modePrompt } from './li
 import { loadMemory, memoryPrompt, memorySummary } from './lib/memory.js';
 import { spawn } from 'node:child_process';
 import { omniroute, setOmniRouteKeyFile, hasOmniRouteKey, saveOmniRouteKey, omniRouteAccess } from './lib/omniroute.js';
+import { codex } from './lib/codex.js';
 import { readProviderUsage, FREE_PROVIDERS } from './lib/providerusage.js';
 import { ponytailApplies, ponytailPrompt, ponytailSkills } from './lib/ponytail.js';
 
@@ -105,6 +106,7 @@ const dataPath = (name) => path.join(ROOT, 'data', name);
 setGeminiCacheFile(dataPath('gemini-models.json'));
 setOmniRouteKeyFile(dataPath('omniroute.json'));
 providers.omniroute = omniroute;
+providers.codex = codex; // The Codex plan, through OmniRoute (lib/codex.js).
 
 // API providers (DeepSeek and any other OpenAI-style service), each one a provider of its own.
 const apiStore = createApiStore(dataPath('api-providers.json'));
@@ -1511,7 +1513,9 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
       }
       return null;
     };
-    for await (const chunk of provider.stream({ system, messages, model, signal, effort, fast, onNotice, onUsage })) {
+    // Codex: effort picks the model, so the variant that ran is kept on the turn for its route line.
+    const onModel = (name) => { if (provider.id === 'codex') { turn.wire = name; emit({ type: 'wire', model: name }); } };
+    for await (const chunk of provider.stream({ system, messages, model, signal, effort, fast, onNotice, onUsage, onModel })) {
       // Thinking skips the marker parser, so words in it can't trigger a tool or a theme.
       if (typeof chunk !== 'string') {
         addEvent({ type: 'thinking', text: chunk.thinking });
@@ -1943,6 +1947,7 @@ async function route(req, res) {
       const { apiKey } = await readJson(req);
       try { await saveOmniRouteKey(apiKey ?? ''); } catch (err) { return sendJson(res, 400, { error: err.message }); }
       cooldowns.clear('omniroute');
+      cooldowns.clear('codex');
       return sendJson(res, 200, { hasKey: await hasOmniRouteKey() });
     }
   }

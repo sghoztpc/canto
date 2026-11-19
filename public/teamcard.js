@@ -12,7 +12,7 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 
-const PROVIDER_NAMES = { 'api-groq': 'Groq', 'api-kilo': 'Kilo', 'api-llm7': 'LLM7', 'api-ovh': 'OVH', 'api-deepseek': 'DeepSeek', omniroute: 'OmniRoute', claude: 'Claude', gemini: 'Gemini' };
+const PROVIDER_NAMES = { 'api-groq': 'Groq', 'api-kilo': 'Kilo', 'api-llm7': 'LLM7', 'api-ovh': 'OVH', 'api-deepseek': 'DeepSeek', omniroute: 'OmniRoute', codex: 'Codex', claude: 'Claude', gemini: 'Gemini' };
 
 // "api-groq:openai/gpt-oss-120b" -> "Groq gpt-oss-120b"; "api-kilo:kilo-auto/free" -> "Kilo".
 export function shortModel(entry) {

@@ -233,6 +233,7 @@ function peek(id, point) {
 function modelTag(message) {
   const name = prettyModel(message.model);
   const details = [message.provider === 'claude' ? `Claude ${name}` : name];
+  if (message.wire) details[0] = message.wire; // Codex: the variant that ran, such as gpt-6.2-astra-max.
   // A message Auto routed says so, and why, on hover.
   if (message.route) details.unshift(message.route.step ? `Auto ${message.route.step}/7` : `Auto: ${message.route.level}`);
   if (message.effort) details.push(effortLabel(effectiveEffort(message.provider, message.effort)));
@@ -1103,6 +1104,7 @@ async function send({ text, display = null, skill = null, retry = false, files =
   if (!provider || !model) return showFatal(new Error('No model is available. Open the model menu beside the message box to see why.'));
   const turnEffort = state.settings.effort;
   let notice = null;
+  let wire = null; // Codex: the model variant that ran.
   let routed = null; // Which model Auto picked for this turn, and why.
   if (!state.chat) await newChat();
   const chat = state.chat;
@@ -1300,6 +1302,8 @@ async function send({ text, display = null, skill = null, retry = false, files =
     } else if (event.type === 'retext') {
       // The server turned a tool call written as text into a real call; drop it from view.
       if (textPart) { textPart.text = event.text; shown = Math.min(shown, event.text.length); paint(); }
+    } else if (event.type === 'wire') {
+      wire = event.model;
     } else if (event.type === 'route') {
       routed = event;
     } else if (event.type === 'mode') {
@@ -1359,7 +1363,7 @@ async function send({ text, display = null, skill = null, retry = false, files =
     }
   }
   if (parts.length) {
-    const message = { id: turnId, at: Date.now(), role: 'assistant', parts, provider: routed?.provider ?? provider, model: routed?.model ?? model, effort: routed?.effort ?? turnEffort, ...(notice ? { notice } : {}), ...(routed ? { route: { step: routed.step, cls: routed.cls, effort: routed.effort, why: routed.why, by: routed.by } } : {}) };
+    const message = { id: turnId, at: Date.now(), role: 'assistant', parts, provider: routed?.provider ?? provider, model: routed?.model ?? model, effort: routed?.effort ?? turnEffort, ...(notice ? { notice } : {}), ...(wire ? { wire } : {}), ...(routed ? { route: { step: routed.step, cls: routed.cls, effort: routed.effort, why: routed.why, by: routed.by } } : {}) };
     chat.messages.push(message);
     state.liveParts = null;
     refreshPanel();

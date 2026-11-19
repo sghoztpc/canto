@@ -20,7 +20,7 @@ test('the default team: cheap and free models work first, Claude last; Opus guid
   assert.equal(DEFAULT_TEAM.heavy[0], 'claude:claude-opus-5-5', 'Opus guides the heavy class');
   assert.deepEqual([DEFAULT_TEAM.light[0], DEFAULT_TEAM.standard[0]], ['omniroute:auto', 'api-deepseek:deepseek-flash']);
   for (const role of ['light', 'standard']) {
-    assert.match(DEFAULT_TEAM[role].at(-1), /^claude:/, `Claude is last on ${role}`);
+    assert.match(DEFAULT_TEAM[role].filter((e) => !e.startsWith('codex:')).at(-1), /^claude:/, `Claude is last on ${role}, before the Codex entries`);
     assert.equal(DEFAULT_TEAM[role].filter((e) => e.startsWith('claude:')).length, 1, `only one Claude entry on ${role}`);
   }
   assert.ok(validTeam(DEFAULT_TEAM));
