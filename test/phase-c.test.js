@@ -17,7 +17,6 @@ const ID = '123e4567-e89b-12d3-a456-426614174000';
 const jobsDir = async () => path.join(await mkdtemp(path.join(os.tmpdir(), 'canto-c-')), 'jobs');
 const up = (...models) => ({ available: true, models, defaultModel: models[0] });
 const status = {
-  'api-deepseek': up('deepseek-v4-pro'),
   codex: up('gpt-6.2-sol', 'gpt-6.2-astra'),
   claude: up('claude-opus-5-5'),
 };
@@ -31,8 +30,8 @@ test('role entries may end in @effort; entries without it keep working; a bad ef
   assert.deepEqual(roles.writer, ['codex:gpt-6.2-sol@high', 'claude:claude-opus-5-5']);
 });
 
-test('the default lists: writer DeepSeek, Codex Sol at high, Opus; reviewer Codex Astra at xhigh, then Opus', () => {
-  assert.deepEqual(DEFAULT_ROLES.writer, ['api-deepseek:deepseek-v4-pro', 'codex:gpt-6.2-sol@high', 'claude:claude-opus-5-5']);
+test('the default lists: writer Codex Sol and Astra at high, then Opus; reviewer Codex Astra at xhigh, then Opus', () => {
+  assert.deepEqual(DEFAULT_ROLES.writer, ['codex:gpt-6.2-sol@high', 'codex:gpt-6.2-astra@high', 'claude:claude-opus-5-5']);
   assert.deepEqual(DEFAULT_ROLES.reviewer, ['codex:gpt-6.2-astra@xhigh', 'claude:claude-opus-5-5']);
 });
 
@@ -41,7 +40,7 @@ test('roleReady carries each entry\'s effort, and the reviewer is the first entr
   assert.deepEqual(reviewer.map((r) => [r.provider, r.model, r.effort]), [['codex', 'gpt-6.2-astra', 'xhigh'], ['claude', 'claude-opus-5-5', null]]);
   assert.equal(reviewer[0].entry, 'codex:gpt-6.2-astra@xhigh');
   const writer = planWriter(roleReady(DEFAULT_ROLES, 'writer', status).ready);
-  assert.equal(writer.first.model, 'deepseek-v4-pro');
+  assert.equal(writer.first.model, 'gpt-6.2-sol');
   assert.equal(writer.fallbacks[0].effort, 'high');
   // Codex resting: the review goes to Opus.
   const resting = (provider) => (provider === 'codex' ? { why: 'rate limit' } : null);
@@ -50,10 +49,10 @@ test('roleReady carries each entry\'s effort, and the reviewer is the first entr
 
 test('a provider whose usage says used up (no balance) is not tried: it counts as resting for the role lists', () => {
   // server.js: resting() returns { why: 'used up' } for a provider whose usage rows are all exhausted.
-  const usedUp = (provider) => (provider === 'api-deepseek' ? { why: 'used up', label: 'its quota or balance is used up' } : null);
+  const usedUp = (provider) => (provider === 'codex' ? { why: 'used up', label: 'its quota or balance is used up' } : null);
   const { ready, skipped } = roleReady(DEFAULT_ROLES, 'writer', status, { resting: usedUp });
-  assert.deepEqual(ready.map((r) => r.provider), ['codex', 'claude']);
-  assert.ok(!ready.some((r) => r.provider === 'api-deepseek'));
+  assert.deepEqual(ready.map((r) => r.provider), ['claude']);
+  assert.ok(!ready.some((r) => r.provider === 'codex'));
   assert.ok(skipped.some((s) => /used up/.test(s.why)));
 });
 

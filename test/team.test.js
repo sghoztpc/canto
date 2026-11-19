@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_TEAM, chainLabel, claudeLoad, parseEntry, resolveChain, validTeam } from '../lib/team.js';
+import { DEFAULT_TEAM, chainLabel, claudeLast, claudeLoad, parseEntry, resolveChain, validTeam } from '../lib/team.js';
 import { createApiStore, markerFromCall, toOpenAIMessages, usageFrom, validBaseUrl } from '../lib/apiproviders.js';
 import { SEARCHER, agentReport, agentRole, agentsPrompt } from '../lib/agents.js';
 import { mergeSettings } from '../lib/settings.js';
@@ -11,37 +11,48 @@ import { mergeSettings } from '../lib/settings.js';
 const status = {
   claude: { available: true, models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], defaultModel: 'claude-opus-5-5' },
   gemini: { available: true, models: ['gemini-3.8-flash', 'gemini-3.5-flash'], defaultModel: 'gemini-3.8-flash' },
-  'api-deepseek': { available: false, reason: 'Add your DeepSeek API key', models: ['deepseek-chat'] },
+  'api-kilo': { available: false, reason: 'Add your Kilo API key', models: ['kilo-auto/free'] },
   omniroute: { available: true, models: ['openrouter/a:free'], defaultModel: 'openrouter/a:free' },
 };
 
-test('the default team: cheap and free models work first, Claude last; Opus guides heavy work', () => {
+test('the default team: cheap and free models work first, Claude always last; Codex Astra leads heavy work', () => {
   assert.equal(DEFAULT_TEAM.main, 'auto:auto', 'new chats pick a model by difficulty');
-  assert.equal(DEFAULT_TEAM.heavy[0], 'claude:claude-opus-5-5', 'Opus guides the heavy class');
-  assert.deepEqual([DEFAULT_TEAM.light[0], DEFAULT_TEAM.standard[0]], ['omniroute:auto', 'api-deepseek:deepseek-flash']);
-  for (const role of ['light', 'standard']) {
-    assert.match(DEFAULT_TEAM[role].filter((e) => !e.startsWith('codex:')).at(-1), /^claude:/, `Claude is last on ${role}, before the Codex entries`);
-    assert.equal(DEFAULT_TEAM[role].filter((e) => e.startsWith('claude:')).length, 1, `only one Claude entry on ${role}`);
+  assert.equal(DEFAULT_TEAM.heavy[0], 'codex:gpt-6.2-astra', 'Codex Astra leads the heavy class');
+  assert.deepEqual([DEFAULT_TEAM.light[0], DEFAULT_TEAM.standard[0]], ['omniroute:auto', 'api-cerebras:gpt-oss-120b']);
+  for (const role of ['light', 'standard', 'heavy']) {
+    const list = DEFAULT_TEAM[role];
+    const first = list.findIndex((e) => e.startsWith('claude:'));
+    assert.ok(first > 0, `${role} has Claude entries, not first`);
+    assert.ok(list.slice(first).every((e) => e.startsWith('claude:')), `Claude is last on ${role}`);
+    assert.ok(!list.some((e) => e.startsWith('api-deepseek:')), `no DeepSeek on ${role}`);
   }
+  assert.deepEqual(claudeLast(DEFAULT_TEAM.heavy), DEFAULT_TEAM.heavy, 'the defaults already obey the rule');
   assert.ok(validTeam(DEFAULT_TEAM));
   assert.deepEqual(parseEntry('omniroute:openrouter/x:free'), { provider: 'omniroute', model: 'openrouter/x:free' });
 });
 
 test('a chain skips what cannot run and resolves auto to the best model', () => {
-  const { ready, skipped } = resolveChain(['claude:claude-sonnet-5-5', 'api-deepseek:auto', 'gemini:auto'], status);
-  assert.deepEqual(ready.map((r) => `${r.provider}:${r.model}`), ['claude:claude-sonnet-5-5', 'gemini:gemini-3.8-flash']);
-  assert.equal(skipped[0].entry, 'api-deepseek:auto');
+  const { ready, skipped } = resolveChain(['claude:claude-sonnet-5-5', 'api-kilo:auto', 'gemini:auto'], status);
+  assert.deepEqual(ready.map((r) => `${r.provider}:${r.model}`), ['gemini:gemini-3.8-flash', 'claude:claude-sonnet-5-5']);
+  assert.equal(skipped[0].entry, 'api-kilo:auto');
   assert.match(skipped[0].why, /API key/);
 });
 
-test('Claude is passed over while a Claude limit is high, so the main model keeps its room', () => {
+test('Claude entries come after all others, and are passed over while a Claude limit is high', () => {
   const usage = { claude: { windows: [{ percent: 93, expired: false }, { percent: 40, expired: false }, { percent: 99, expired: true }] } };
   assert.equal(claudeLoad(usage), 93);
   const searchers = ['claude:claude-haiku-5-5', 'omniroute:auto'];
   const { ready, skipped } = resolveChain(searchers, status, { load: claudeLoad(usage), guard: 90 });
   assert.deepEqual(ready.map((r) => r.provider), ['omniroute']);
   assert.match(skipped[0].why, /93%/);
-  assert.equal(resolveChain(searchers, status, { load: 93, guard: 100 }).ready[0].provider, 'claude');
+  assert.deepEqual(resolveChain(searchers, status, { load: 93, guard: 100 }).ready.map((r) => r.provider), ['omniroute', 'claude']);
+});
+
+test('claudeLast moves every Claude entry to the end, and resolveChain applies it', () => {
+  assert.deepEqual(claudeLast(['claude:a', 'codex:b', 'claude:c', 'api-kilo:d']), ['codex:b', 'api-kilo:d', 'claude:a', 'claude:c']);
+  const s = { ...status, codex: { available: true, models: ['gpt-6.2-astra'], defaultModel: 'gpt-6.2-astra' } };
+  const { ready } = resolveChain(['claude:claude-opus-5-5', 'codex:gpt-6.2-astra'], s);
+  assert.deepEqual(ready.map((r) => r.provider), ['codex', 'claude']);
 });
 
 test('team settings are checked, and a bad one falls back to the default', () => {
@@ -179,9 +190,10 @@ test('a DeepSeek call written as name="X","args":{...} still runs', async () => 
 
 test('Gemini only grades: it is on no work list, and first on the grading list', () => {
   for (const role of ['light', 'standard', 'heavy']) assert.ok(!DEFAULT_TEAM[role].some((e) => e.startsWith('gemini:')), role);
-  assert.equal(DEFAULT_TEAM.router[0], 'gemini:gemini-flash-lite-latest');
+  assert.ok(DEFAULT_TEAM.router.some((e) => e.startsWith('gemini:')), 'Gemini is on the grading list');
 });
 
-test('the grader list ends with DeepSeek, the one that costs money', () => {
-  assert.equal(DEFAULT_TEAM.router.at(-1), 'api-deepseek:deepseek-flash');
+test('the grader list has no paid provider and no Claude entry', () => {
+  assert.ok(!DEFAULT_TEAM.router.some((e) => /^(claude|api-deepseek):/.test(e)));
+  assert.equal(DEFAULT_TEAM.router[0], 'api-groq:openai/gpt-oss-20b');
 });

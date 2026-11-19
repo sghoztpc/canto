@@ -41,9 +41,10 @@ test('effort picks the model: variant when it exists, else the base model', () =
 });
 
 test('the ranking lists: Astra heavy, Sol and Terra standard, Luna light, after the current entries, no duplicates', () => {
-  assert.equal(DEFAULT_TEAM.heavy.at(-1), 'codex:gpt-6.2-astra');
-  assert.deepEqual(DEFAULT_TEAM.standard.slice(-2), ['codex:gpt-6.2-sol', 'codex:gpt-6.1-terra']);
-  assert.equal(DEFAULT_TEAM.light.at(-1), 'codex:gpt-6-luna');
+  assert.equal(DEFAULT_TEAM.heavy[0], 'codex:gpt-6.2-astra');
+  const codexOnly = (role) => DEFAULT_TEAM[role].filter((e) => e.startsWith('codex:'));
+  assert.deepEqual(codexOnly('standard'), ['codex:gpt-6.2-sol', 'codex:gpt-6.1-terra']);
+  assert.deepEqual(codexOnly('light'), ['codex:gpt-6-luna']);
   for (const role of ['light', 'standard', 'heavy']) assert.equal(new Set(DEFAULT_TEAM[role]).size, DEFAULT_TEAM[role].length, `no duplicates in ${role}`);
   assert.ok(validTeam(DEFAULT_TEAM));
   assert.deepEqual(parseEntry('codex:gpt-6.2-astra'), { provider: 'codex', model: 'gpt-6.2-astra' });

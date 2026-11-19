@@ -170,10 +170,10 @@ test('a part that fails goes to the next crew model that is not resting, busy or
 test('the default crews: free models only, never Claude or Gemini', () => {
   assert.deepEqual(Object.keys(DEFAULT_CREWS), CREW_JOBS);
   assert.deepEqual(CREW_JOBS, ['research', 'reading', 'code', 'writing']);
-  assert.deepEqual(DEFAULT_CREWS.research.slice(0, 4), ['api-groq:openai/gpt-oss-120b', 'api-kilo:kilo-auto/free', 'omniroute:auto', 'api-deepseek:deepseek-flash']);
-  assert.deepEqual(DEFAULT_CREWS.code, ['api-deepseek:deepseek-flash', 'api-kilo:kilo-auto/free', 'omniroute:auto', 'api-groq:openai/gpt-oss-120b']);
-  assert.deepEqual(DEFAULT_CREWS.writing, ['api-deepseek:deepseek-flash', 'omniroute:auto', 'api-kilo:kilo-auto/free', 'api-groq:openai/gpt-oss-120b']);
-  for (const list of Object.values(DEFAULT_CREWS)) for (const e of list) assert.ok(!/^(claude|gemini):/.test(e), e);
+  assert.deepEqual(DEFAULT_CREWS.research.slice(0, 4), ['api-groq:openai/gpt-oss-120b', 'api-kilo:kilo-auto/free', 'omniroute:auto', 'api-llm7:gpt-oss:20b']);
+  assert.deepEqual(DEFAULT_CREWS.code, ['api-kilo:kilo-auto/free', 'omniroute:auto', 'api-groq:openai/gpt-oss-120b']);
+  assert.deepEqual(DEFAULT_CREWS.writing, ['omniroute:auto', 'api-kilo:kilo-auto/free', 'api-groq:openai/gpt-oss-120b']);
+  for (const list of Object.values(DEFAULT_CREWS)) for (const e of list) assert.ok(!/^(claude|gemini|api-deepseek):/.test(e), e);
 });
 
 test('crews are kept and checked: unknown ids, Claude, Gemini and repeats are dropped', () => {

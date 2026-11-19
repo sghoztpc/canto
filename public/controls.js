@@ -111,7 +111,7 @@ export function effectiveEffort(provider, effort) {
 // ---------------------------------------------------------------- model menu
 
 export function createModelMenu({ button, menu, getProviders, getSelection, select, getSettings, updateSettings, openSettings, getUsage, loadUsage, onClose }) {
-  let flyout = null; // 'effort', 'group:<star name>' or null.
+  let flyout = null; // 'effort', 'google', 'omniroute', 'codex', 'prov:<id>' or null.
   let hoverTimer = null;
   // Closing a panel redraws the rows, and a resting mouse then counts as hovering the new
   // one. So after Esc, hover waits until the mouse really moves.
@@ -138,10 +138,7 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
     for (const model of QUICK_CLAUDE) {
       if (claude?.models.includes(model)) list.push({ provider: 'claude', model });
     }
-    for (const group of groups()) {
-      if (group.versions.length === 1) list.push({ provider: 'gemini', model: group.versions[0].id });
-    }
-    return list;
+    return list; // Gemini models are all under the Google row.
   }
 
   function usageHint() {
@@ -199,19 +196,20 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
       }));
     }
     if (sel.provider === 'gemini') {
-      panel.append(el('p', { className: 'menu-note', textContent: 'On Gemini, Extra and Max work like High.' }));
+      panel.append(el('p', { className: 'menu-note', textContent: 'On Google models, Extra and Max work like High.' }));
     }
     return panel;
   }
 
-  function versionsPanel(group) {
+  function googlePanel() {
     const panel = el('div', { className: 'menu-panel flyout scrolling' });
     panel.setAttribute('role', 'menu');
-    panel.setAttribute('aria-label', `${group.name} versions`);
+    panel.setAttribute('aria-label', 'Google models');
     panel.append(el('button', { type: 'button', className: 'menu-back', textContent: '‹ Back', onclick: () => openFlyout(null) }));
-    panel.append(el('p', { className: 'menu-heading', textContent: group.kind ? `${group.name}: Gemini ${group.kind}` : group.name }));
     const health = provider('gemini')?.modelHealth ?? {};
     let warned = false;
+    for (const group of groups()) {
+    panel.append(el('p', { className: 'menu-heading', textContent: group.kind ? `${group.name}: Gemini ${group.kind}` : group.name }));
     for (const version of group.versions) {
       const item = { provider: 'gemini', model: version.id };
       const caution = modelCaution(health[version.id]);
@@ -221,6 +219,7 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
         chip: caution?.chip, warn: !!caution, role: 'menuitemradio', checked: isCurrent(item),
         after: isCurrent(item) ? checkMark() : null, onClick: () => pickModel(item),
       }));
+    }
     }
     panel.append(el('p', { className: 'menu-note', textContent: `${warned ? '⚠ shows how a version behaved last time. ' : ''}Only versions your key can use.` }));
     return panel;
@@ -321,7 +320,7 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
     const claude = provider('claude');
     if (claude && !claude.available) main.append(el('p', { className: 'menu-note', textContent: `Claude: ${claude.reason}` }));
     const gemini = provider('gemini');
-    if (gemini && !gemini.available) main.append(el('p', { className: 'menu-note', textContent: `Gemini: ${gemini.reason}` }));
+    if (gemini && !gemini.available) main.append(el('p', { className: 'menu-note', textContent: `Google: ${gemini.reason}` }));
     quickModels().forEach((item, index) => {
       main.append(row({
         label: prettyModel(item.model), role: 'menuitemradio', checked: isCurrent(item),
@@ -332,14 +331,14 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
         onClick: () => pickModel(item), onHover: () => hoverFlyout(null),
       }));
     });
-    for (const group of groups()) {
-      if (group.versions.length === 1) continue;
-      const name = `group:${group.name}`;
-      const current = sel.provider === 'gemini' ? group.versions.find((v) => v.id === sel.model) : null;
+    // Google: every Gemini model, in one panel.
+    if (groups().length) {
+      const current = sel.provider === 'gemini' ? sel.model : null;
+      const count = groups().reduce((n, g) => n + g.versions.length, 0);
       main.append(row({
-        label: group.name, title: group.kind ? `Gemini ${group.kind}` : null, after: arrow(), popup: name,
-        hint: current ? `${current.label} ✓` : null,
-        onClick: () => openFlyout(name), onHover: () => hoverFlyout(name),
+        label: 'Google', title: 'Gemini models', after: arrow(), popup: 'google',
+        hint: current ? `${prettyModel(current)} ✓` : `${count} models`,
+        onClick: () => openFlyout('google'), onHover: () => hoverFlyout('google'),
       }));
     }
 
@@ -407,8 +406,7 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
 
     menu.replaceChildren(main);
     if (flyout) {
-      const group = flyout === 'effort' ? null : groups().find((g) => `group:${g.name}` === flyout);
-      const panel = group ? versionsPanel(group) : flyout === 'effort' ? effortPanel() : flyout === 'omniroute' ? omniPanel() : flyout === 'codex' ? codexPanel() : flyout.startsWith('prov:') ? apiPanel(flyout.slice(5)) : null;
+      const panel = flyout === 'google' ? googlePanel() : flyout === 'effort' ? effortPanel() : flyout === 'omniroute' ? omniPanel() : flyout === 'codex' ? codexPanel() : flyout.startsWith('prov:') ? apiPanel(flyout.slice(5)) : null;
       if (panel) {
         panel.onpointerenter = () => clearTimeout(hoverTimer);
         menu.append(panel);
