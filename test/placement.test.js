@@ -108,7 +108,7 @@ test('the new presets: official free providers only, each with an address and a 
     assert.ok(p.note.split(/[.!?]\s/).length <= 2, `${id}: a short note`);
     assert.equal(apiGroup({ preset: id }), 'free', id);
   }
-  assert.deepEqual(Object.keys(PRESETS).filter((id) => PRESETS[id].keyless).sort(), ['geminiweb', 'kilo', 'llm7', 'ovh', 'pollinations']);
+  assert.deepEqual(Object.keys(PRESETS).filter((id) => PRESETS[id].keyless).sort(), ['kilo', 'llm7', 'ovh', 'pollinations']);
   assert.equal(PRESETS.cloudflare.baseUrl.includes('{ACCOUNT_ID}'), true);
   assert.deepEqual(PRESETS.cloudflare.fields.map((f) => f.label), ['Account ID']);
   for (const banned of ['electronhub', 'airforce', 'blaze', 'xkiro', 'unorouter', 'aclide']) assert.equal(banned in PRESETS, false);

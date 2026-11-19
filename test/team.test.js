@@ -189,17 +189,10 @@ test('a DeepSeek call written as name="X","args":{...} still runs', async () => 
   assert.deepEqual(JSON.parse(call.raw), { name: 'run_command', args: { command: 'dir' } });
 });
 
-test('the Google provider (api-geminiweb) is a keyless free preset on the local proxy', () => {
-  const p = PRESETS.geminiweb;
-  assert.equal(p.name, 'Google');
-  assert.equal(p.keyless, true);
-  assert.equal(p.group, 'free');
-  assert.match(p.baseUrl, /^http:\/\/127\.0\.0\.1:8081\/v1$/);
-});
-
-test('the default team has no gemini: entry, and the grader list starts with Google after Groq', () => {
+test('the default team has no gemini or Google entry, and no Google provider preset exists', () => {
   for (const [role, list] of Object.entries(DEFAULT_TEAM)) if (Array.isArray(list)) assert.ok(!list.some((e) => e.startsWith('gemini:')), role);
-  assert.ok(DEFAULT_TEAM.router.includes('api-geminiweb:gemini-4-hydrogen'));
+  for (const list of Object.values(DEFAULT_TEAM)) if (Array.isArray(list)) assert.ok(!list.some((e) => /gemini/i.test(e)));
+  assert.equal(PRESETS.geminiweb, undefined);
 });
 
 test('the built-in providers are Claude only', () => {
