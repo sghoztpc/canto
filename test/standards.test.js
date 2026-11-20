@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { parseStandard, loadStandard, checksOfKind } from '../lib/standards.js';
+import { parseStandard, loadStandard, checksOfKind, standardBrief } from '../lib/standards.js';
 import { STRUCTURE_IDS, unimplementedStructure } from '../lib/review.js';
 
 const SAMPLE = `---
@@ -75,4 +75,12 @@ test('data/standards/<name>.md overrides the repo copy', async () => {
 test('a standard name cannot be a path, and a missing one is reported', async () => {
   for (const bad of ['../course', 'a/b', 'Course', '', null, 'c:\\x']) await assert.rejects(() => loadStandard(bad), /lowercase letters/);
   await assert.rejects(() => loadStandard('nothing-here-at-all'), /No standard called/);
+});
+
+test('standardBrief gives the writer every check with its pass rule', async () => {
+  const std = await loadStandard('course');
+  const brief = standardBrief(std);
+  assert.match(brief, /00 - Course Map\.md/);
+  assert.match(brief, /C05/);
+  assert.equal(brief.split('\n').length, std.checks.length + 1);
 });
