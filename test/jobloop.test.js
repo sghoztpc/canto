@@ -123,7 +123,7 @@ test('each output is reviewed against its standard and its results are prefixed'
   assert.equal(seen.length, 6);
   assert.ok(seen[0].text.includes('M01 - B.md') && seen[0].text.includes('- L1 (read_file'));
   assert.ok(!askedIds(seen[0].text).includes('C16') && askedIds(seen[1].text).includes('C16'));
-  assert.ok(seen[1].text.includes('00 - Course Map.md') && seen[1].text.includes('M00 - A.md') && !seen[1].text.includes('M01 - B.md'));
+  assert.ok(seen[1].text.includes('00 - Course Map.md') && seen[1].text.includes('<file path="M00 - A.md"') && !seen[1].text.includes('<file path="M01 - B.md"'));
   assert.deepEqual(out.filesByOutput.Marketing.sort(), Object.keys(goodCourse).sort());
   assert.equal(out.usage.calls, 6);
   await rm(root, { recursive: true });
@@ -292,4 +292,15 @@ test('the scorecard message: round, counts, tokens, the open checks and what hap
   assert.match(text, /No output folder was declared/);
   assert.match(scorecardMessage(card, { state: 'stopped', fixes: [] }), /No new check passed for 3 rounds in a row/);
   assert.match(scorecardMessage({ ...card, checks: [card.checks[0]] }, { state: 'done', fixes: [] }), /The job is done/);
+});
+
+test('a module call is told it judges only its module, and that the others exist', async () => {
+  const root = await tmp();
+  await put(path.join(root, 'A'), goodCourse);
+  const seen = [];
+  await reviewOutputs({ root, outputs: [{ path: 'A', standard: 'course' }], loadStandard: (n) => loadStandard(n), provider: fakeProvider([allPass, allPass, allPass], seen), model: 'm' });
+  assert.match(seen[1].text, /judges only the module "M00 - A\.md"/);
+  assert.match(seen[1].text, /other modules \(M01 - B\.md\) exist/);
+  assert.doesNotMatch(seen[0].text, /judges only the module/);
+  await rm(root, { recursive: true });
 });
