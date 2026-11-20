@@ -555,6 +555,7 @@ async function runReadImages(roots, args, signal) {
 // reads images (Codex or Claude) copies the slide's text and describes its figures. It throws when none can, so
 // the slide stays marked [needs-vision] and the read says why.
 const VISION_PROMPT = 'This is one slide or page from course material. For a student\'s study notes: first copy every piece of visible text word for word (title, bullets, labels, numbers, formulas). Then describe each chart, diagram, table or picture: what it shows, its axes, values or parts, and its main point. Plain text. No preamble.';
+const CANNOT_SEE = /(can(?:no|')t|unable to|not able to) (?:see|view|read|access|open|process) (?:the |this |any |your )?(?:image|picture|attachment|file)|no image (?:was |is )?(?:attached|provided|included)/i;
 const IMAGE_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp' };
 async function describeImage({ file, signal }) {
   const mime = IMAGE_MIME[path.extname(file).toLowerCase()];
@@ -564,10 +565,10 @@ async function describeImage({ file, signal }) {
   for (const c of ready.filter((r) => r.provider === 'codex' || r.provider === 'claude')) {
     try {
       let text = '';
-      for await (const chunk of providers[c.provider].stream({ system: 'You read images for a study-notes tool.', messages: [{ role: 'user', text: VISION_PROMPT, attachments: [{ mime, base64 }] }], model: c.model, effort: 'medium', signal })) {
+      for await (const chunk of providers[c.provider].stream({ system: 'You read images for a study-notes tool.', messages: [{ role: 'user', text: VISION_PROMPT, attachments: [{ mime, base64, name: path.basename(file) }] }], model: c.model, effort: 'medium', signal })) {
         if (typeof chunk === 'string') text += chunk;
       }
-      if (text.trim().length > 20) return `${text.trim()}\n(${c.provider}:${c.model})`;
+      if (text.trim().length > 20 && !CANNOT_SEE.test(text.slice(0, 300))) return `${text.trim()}\n(${c.provider}:${c.model})`;
     } catch (err) {
       if (signal?.aborted) throw err;
       console.error(`Vision with ${c.provider}:${c.model} failed:`, err.message);
@@ -951,8 +952,11 @@ async function checkDeadModels() {
 // The judged review with the reviewer list: the first reviewer that gives a usable answer judges; then a second,
 // different reviewer re-judges only the checks that failed (lib/review.js mergeSecondOpinion). Returns the
 // judgedReview shape plus `reviewer` and `models` ({"provider:model": tokens}).
-async function judgeWithReviewers({ standard, checks, files, sources = [], inventory = '', signal, fileCap }) {
-  const { ready, skipped } = await roleCandidates('reviewer');
+async function judgeWithReviewers({ standard, checks, files, sources = [], inventory = '', signal, fileCap, avoid = null }) {
+  const all = await roleCandidates('reviewer');
+  const skipped = all.skipped;
+  // avoid: reviewers that already failed in this review (shared across its module calls); never all of them.
+  const ready = avoid?.size && all.ready.some((c) => !avoid.has(`${c.provider}:${c.model}`)) ? all.ready.filter((c) => !avoid.has(`${c.provider}:${c.model}`)) : all.ready;
   if (!ready.length) return { ok: false, error: 'No reviewer model can run now.', checks: [], usage: {}, skipped };
   const models = {};
   const usage = { calls: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
@@ -970,6 +974,7 @@ async function judgeWithReviewers({ standard, checks, files, sources = [], inven
     const r = await run(c, checks);
     if (r.ok) { first = r; reviewer = c; break; }
     error = r.error;
+    avoid?.add(`${c.provider}:${c.model}`);
   }
   if (!first) return { ok: false, error, checks: [], usage, models };
   const failedIds = new Set(first.checks.filter((c) => c.status === 'fail').map((c) => c.id));
@@ -1023,12 +1028,13 @@ async function runJobReview(chat) {
     // list tries; the failures reported are the last one's.
     // judgeWithReviewers walks the reviewer list (the next one tries when one fails) and asks a second,
     // different reviewer about every failed check.
+    const avoid = new Set(); // reviewers that failed in this review
     const reviewed = await reviewOutputs({
       root, outputs, sources, signal: abort.signal,
       inventory: sourcesInventory(job.sources) || undefined, // The recorded inventory; else the reviewer sees what the job read.
       loadStandard: (name) => loadStandard(name, { dataDir: dataPath('') }),
       quoteSources,
-      judge: async (args) => { const r = await judgeWithReviewers(args); if (r.reviewer) reviewer = r.reviewer; return r; },
+      judge: async (args) => { const r = await judgeWithReviewers({ ...args, avoid }); if (r.reviewer) reviewer = r.reviewer; return r; },
     });
     const { usage, filesByOutput, failures } = reviewed;
     // A source nobody has visited yet means C13 (every readable source used) cannot pass.

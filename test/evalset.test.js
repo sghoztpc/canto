@@ -126,3 +126,15 @@ test('the cost record adds tokens by model, role and round', async () => {
     assert.equal(costLine(costSummary([])), '');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('removeJob removes the cost record too', async () => {
+  const { removeJob } = await import('../lib/jobs.js');
+  const { readdir } = await import('node:fs/promises');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'canto-cost-rm-'));
+  const id = '11111111-2222-3333-4444-555555555555';
+  try {
+    await appendCost(dir, id, { role: 'writer', model: 'codex:a', round: 1, input: 10 });
+    await removeJob(dir, id);
+    assert.deepEqual(await readdir(dir), []);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

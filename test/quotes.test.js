@@ -73,3 +73,32 @@ test('mergeModuleVerdicts: the worst status wins, with the files that caused it'
   assert.match(by.C16.gap, /^M02: thin/);
   assert.equal(by.C17.status, 'uncertain');
 });
+
+// ---------------------------------------------------------------- the QA review's cases (2026-11-21)
+
+test('quotes: swapped words, tiny substrings and one-word quotes are not evidence; curly quotes count', () => {
+  const src = 'A left join keeps every row from the left table and only matching rows from the right table.';
+  assert.equal(quoteFound('keeps every row from the left table and only matching rows from the right', src), true);
+  assert.equal(quoteFound('keeps every row from the right table and only matching rows from the left', src), false);
+  assert.equal(quoteFound('keeps every row from the left tabel and only matching rows from the right', src), true); // OCR slip
+  assert.equal(quoteFound('eft', src), false);
+  assert.equal(quoteFound('only matching rows', src), true); // three words, exact
+  assert.equal(quoteFound('only matchin rows', src), false); // three words may not differ
+  assert.deepEqual(extractQuotes('[L4 s2: “a left join keeps rows”] [L4 s3: "join"]').map((q) => q.quote), ['a left join keeps rows']);
+});
+
+test('units table: any header words, a # column, and a heading with more after "Units"', () => {
+  const mods = ['M00 - Start.md', 'M01 - A.md', 'M02 - B.md'];
+  assert.deepEqual(checkUnits('## Units (map)\n| Lecture | Module |\n|---|---|\n| L1 | M01 |\n| L2 | M02 |\n', mods), { ok: true });
+  assert.deepEqual(checkUnits('## Units\n| # | Unit | Module | Note |\n|---|---|---|---|\n| 1 | L1 | M01 | |\n| 2 | L2 | M02 | |\n', mods), { ok: true });
+  assert.deepEqual(parseUnits('## Units\n| # | Unit | Module | Note |\n|---|---|---|---|\n| 1 | L3 | - | unreadable |\n'), [{ unit: 'L3', module: '-', note: 'unreadable' }]);
+});
+
+test('merge: a module check with no file named keeps the module it judged', () => {
+  const out = mergeModuleVerdicts([
+    { file: 'M01 - A.md', checks: [{ id: 'C16', status: 'fail', file: '', gap: 'short', fix: 'f' }] },
+    { file: 'M02 - B.md', checks: [{ id: 'C16', status: 'fail', file: '', gap: 'short', fix: 'f' }] },
+  ]);
+  assert.equal(out[0].file, 'M01 - A.md | M02 - B.md');
+  assert.match(out[0].gap, /^M01: short M02: short$/);
+});
