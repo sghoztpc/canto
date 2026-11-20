@@ -1,0 +1,26 @@
+{
+  "note": "The test set. Each subject is a module with two lessons, copied once (read-only) from the user's vault by eval/build-fixtures.mjs. heldOut subjects are scored but never looked at while prompts or standards are tuned.",
+  "subjects": [
+    {
+      "id": "dpv-code",
+      "kind": "code (pandas)",
+      "from": "Năm 3/Data Preparation and Visualization/M03 - Combining Datasets.md",
+      "lessons": ["3.1", "3.2"],
+      "heldOut": false
+    },
+    {
+      "id": "ec-text",
+      "kind": "text-heavy business",
+      "from": "Năm 3/E-Commerce/M09 - Security and Online Payment.md",
+      "lessons": ["9.2", "9.5"],
+      "heldOut": false
+    },
+    {
+      "id": "dpv-maths",
+      "kind": "maths (linear algebra, PCA)",
+      "from": "Năm 3/Data Preparation and Visualization/M10 - Dimensionality Reduction.md",
+      "lessons": ["10.1", "10.2"],
+      "heldOut": true
+    }
+  ]
+}

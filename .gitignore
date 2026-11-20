@@ -4,3 +4,4 @@ native/bin/
 *.log
 tools/ocr/venv/
 __pycache__/
+eval/results/

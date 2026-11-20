@@ -27,12 +27,13 @@ import { contextSize, fitMessages, foundSoFar, withExtraContext, WRAP_UP_NOTE } 
 import { RepeatGuard, repeatNote } from './lib/repeatguard.js';
 import { roleReady, planWriter, noModelNotice, nextInRole } from './lib/roles.js';
 import { WAIT_MS, REVIEW_WAIT_NOTICE, waitNotice, waitView } from './lib/jobwait.js';
-import { runJobTool, jobSummary, readJob, removeJob, progressOf, scoreOf, beginPlanning, setJobState, recordReview, addItems, setLocked, upsertSource, sourcesInventory, setAnswer, updateScorecardChecks, MAX_ITEMS } from './lib/jobs.js';
+import { runJobTool, jobSummary, readJob, removeJob, progressOf, scoreOf, beginPlanning, setJobState, recordReview, addItems, setLocked, upsertSource, sourcesInventory, setAnswer, updateScorecardChecks, appendCost, readCost, costLine, MAX_ITEMS } from './lib/jobs.js';
 import { ANSWERS, afterAnswer, applySkips, blockerCard, blockerItems, cardText, checksAfterSkip, lastCardKey, retryItems, shouldPostCard, unansweredBlocked } from './lib/blockers.js';
 import { PLANNING_PROMPT, PLAN_REFUSAL, isApproval, refusedWhilePlanning, startsJob } from './lib/jobstate.js';
 import { probeSources, PROBE_FAILED, PROBE_TOOL } from './lib/probe.js';
 import { AUTO_DELAY_MS, AUTO_TEXT, LOCK_REFUSAL, autoGuard, computeLocks, decideAfterReview, detectOutputs, failUnvisited, isLocked, reviewOutputs, scorecardMessage, sourcesFromMessages } from './lib/jobloop.js';
 import { loadStandard, standardBrief } from './lib/standards.js';
+import { judgedReview, mergeSecondOpinion } from './lib/review.js';
 import { classify, finalUrlOf, hostOf, originalOf, sourceUrl, resolveOrder, blockedNote, readRegistry, noteWorked, knownRoute, playwrightPathFromCommand } from './lib/access.js';
 import { cleanCrews, nextWorker, pickCrew, providerOf } from './lib/crew.js';
 import { MAX_HANDONS, PART_TIME_MS, WORKER_REFUSAL, WORKER_TOOL_LIMIT, createGate, mergeBlock, newTeamPart, parseSplit, splitPrompt, workerSystem, workerTask, workerToolAllowed, READ_FILE_TOOLS, READ_FIRST, FINDINGS_REFUSAL, findingsDirOf, findingsFiles, writeFinding } from './lib/teamrun.js';
@@ -691,7 +692,10 @@ async function jobFollowUp(chat, info) {
   st.errorsInRow = info.errored ? st.errorsInRow + 1 : 0;
   if (info.auto) st.idleTurns = info.toolCalls === 0 ? st.idleTurns + 1 : 0;
   const job = await readJob(dataPath('jobs'), chat.id).catch(() => null);
-  if (!job || chat.busy) return;
+  if (!job) return;
+  // The writer's spending, for the job's cost record (what the provider reported for this turn).
+  if (info.usage) await appendCost(dataPath('jobs'), chat.id, { role: 'writer', model: info.model, round: (job.scorecard?.round ?? 0) + 1, ...info.usage }).catch(() => {});
+  if (chat.busy) return;
   if (job.state === 'working') await postBlockerCard(chat, job); // Blocked sources nobody has answered: one card, only when the set changed.
   if (job.state === 'working' && !info.errored && job.items.length && job.items.every((i) => i.done)) {
     await runJobReview(chat);
@@ -866,6 +870,42 @@ async function startSignin(url, chatId = null) {
   }
 }
 
+// The judged review with the reviewer list: the first reviewer that gives a usable answer judges; then a second,
+// different reviewer re-judges only the checks that failed (lib/review.js mergeSecondOpinion). Returns the
+// judgedReview shape plus `reviewer` and `models` ({"provider:model": tokens}).
+async function judgeWithReviewers({ standard, checks, files, sources = [], inventory = '', signal }) {
+  const { ready } = await roleCandidates('reviewer');
+  if (!ready.length) return { ok: false, error: 'No reviewer model can run now.', checks: [], usage: {} };
+  const models = {};
+  const usage = { calls: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+  const run = async (c, todo) => {
+    const r = await judgedReview({ provider: providers[c.provider], model: c.model, effort: c.effort ?? 'high', standard, checks: todo, inventory, files, sources, signal });
+    const t = (models[`${c.provider}:${c.model}`] ??= { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
+    for (const k of Object.keys(t)) t[k] += Number(r.usage?.[k]) || 0;
+    for (const k of Object.keys(usage)) usage[k] += Number(r.usage?.[k]) || 0;
+    return r;
+  };
+  let first = null;
+  let reviewer = null;
+  let error = '';
+  for (const c of ready) {
+    const r = await run(c, checks);
+    if (r.ok) { first = r; reviewer = c; break; }
+    error = r.error;
+  }
+  if (!first) return { ok: false, error, checks: [], usage, models };
+  const failedIds = new Set(first.checks.filter((c) => c.status === 'fail').map((c) => c.id));
+  const other = ready.find((c) => `${c.provider}:${c.model}` !== `${reviewer.provider}:${reviewer.model}`);
+  let result = first.checks;
+  let second = null;
+  if (failedIds.size && other) {
+    const todo = (checks ?? standard.checks).filter((c) => failedIds.has(c.id));
+    const r = await run(other, todo);
+    if (r.ok) { result = mergeSecondOpinion(first.checks, r.checks); second = other; }
+  }
+  return { ok: true, checks: result, usage, models, reviewer, second };
+}
+
 // Every item is ticked: the review. It runs in the server (not as a model turn): structure checks in
 // code, then the reviewer model judges each output folder. The scorecard goes in the job file.
 async function runJobReview(chat) {
@@ -898,16 +938,14 @@ async function runJobReview(chat) {
     const sources = sourcesFromMessages(chat.messages, { exclude: within });
     // The first reviewer that can run reviews. If its review fails (a limit, an unusable answer), the next one on the
     // list tries; the failures reported are the last one's.
-    let reviewed;
-    for (const candidate of reviewers) {
-      reviewer = candidate;
-      reviewed = await reviewOutputs({
-        root, outputs, provider: providers[candidate.provider], model: candidate.model, effort: candidate.effort ?? 'high', sources, signal: abort.signal,
-        inventory: sourcesInventory(job.sources) || undefined, // The recorded inventory; else the reviewer sees what the job read.
-        loadStandard: (name) => loadStandard(name, { dataDir: dataPath('') }),
-      });
-      if (!reviewed.failures.length) break;
-    }
+    // judgeWithReviewers walks the reviewer list (the next one tries when one fails) and asks a second,
+    // different reviewer about every failed check.
+    const reviewed = await reviewOutputs({
+      root, outputs, sources, signal: abort.signal,
+      inventory: sourcesInventory(job.sources) || undefined, // The recorded inventory; else the reviewer sees what the job read.
+      loadStandard: (name) => loadStandard(name, { dataDir: dataPath('') }),
+      judge: async (args) => { const r = await judgeWithReviewers(args); if (r.reviewer) reviewer = r.reviewer; return r; },
+    });
     const { usage, filesByOutput, failures } = reviewed;
     // A source nobody has visited yet means C13 (every readable source used) cannot pass.
     const results = failUnvisited(reviewed.results, job.sources);
@@ -918,6 +956,7 @@ async function runJobReview(chat) {
     }
     const note = detected ? `No output folder was declared, so these folders were reviewed: ${outputs.map((o) => o.path).join(', ')}.` : expanded.length ? `These subject folders were not declared but hold notes, so they were reviewed too: ${expanded.join(', ')}.` : '';
     const card = await recordReview(dir, chat.id, { results: applySkips(results, job.sources), usage, note });
+    for (const [model, u] of Object.entries(usage.models ?? {})) await appendCost(dir, chat.id, { role: 'reviewer', model, round: card.round, ...u }).catch(() => {});
     const after = await readJob(dir, chat.id);
     const decision = decideAfterReview({ card, existing: after.items.filter((i) => !i.done).map((i) => i.text), capacity: MAX_ITEMS - after.items.length });
     if (decision.fixes.length) await addItems(dir, chat.id, decision.fixes);
@@ -928,7 +967,8 @@ async function runJobReview(chat) {
     const toAsk = asking ? blockerItems(after.sources) : [];
     if (asking && !toAsk.length && !unansweredBlocked(after.sources).length) decision.state = 'stopped';
     await setJobState(dir, chat.id, decision.state);
-    serverSays(chat, scorecardMessage(card, decision, { note }), { provider: reviewer.provider, model: reviewer.model, review: true });
+    const spent = costLine(await readCost(dir, chat.id).catch(() => null));
+    serverSays(chat, `${scorecardMessage(card, decision, { note })}${spent ? `\n${spent}` : ''}`, { provider: reviewer.provider, model: reviewer.model, review: true });
     if (decision.state === 'asking') await postBlockerCard(chat, after);
     carryOn = decision.state === 'working';
   } catch (err) {
@@ -1918,7 +1958,7 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
     await save();
     // In a job chat the server decides what comes next: the review, or the next round (see jobFollowUp).
     if (!unattended) {
-      void jobFollowUp(chat, { aborted: abort.signal.aborted, errored, auto: body.auto === true, toolCalls: turn.parts.filter((p) => p.t === 'tool' && !p.agent).length })
+      void jobFollowUp(chat, { aborted: abort.signal.aborted, errored, auto: body.auto === true, toolCalls: turn.parts.filter((p) => p.t === 'tool' && !p.agent).length, usage: turn.usage, model: `${turn.provider}:${turn.model}` })
         .catch((err) => console.error('Job follow-up failed:', err.message));
     }
     res.end();
@@ -2210,6 +2250,20 @@ async function route(req, res) {
     return sendJson(res, 405, { error: 'Method not allowed' });
   }
 
+  // ------------------------------------------------ the test set (eval/run.mjs)
+  // POST /api/eval/review {files: [{path, text}], checks: ["C16", ...], inventory?, sources?}: the judged review,
+  // run exactly as a job's review runs it (the reviewer list, the second opinion), on files the test set sends.
+  if (segments[0] === 'eval' && segments[1] === 'review' && req.method === 'POST') {
+    const body = await readJson(req);
+    const files = (Array.isArray(body.files) ? body.files : []).filter((f) => typeof f?.path === 'string' && typeof f?.text === 'string');
+    if (!files.length) return sendJson(res, 400, { error: 'Send files: [{path, text}].' });
+    const standard = await loadStandard(typeof body.standard === 'string' ? body.standard : 'course', { dataDir: dataPath('') });
+    const ids = new Set(Array.isArray(body.checks) ? body.checks : []);
+    const checks = standard.checks.filter((c) => (ids.size ? ids.has(c.id) : c.kind === 'judged'));
+    const result = await judgeWithReviewers({ standard, checks, files, sources: Array.isArray(body.sources) ? body.sources : [], inventory: typeof body.inventory === 'string' ? body.inventory : '(a test-set module; no source inventory)' });
+    return sendJson(res, result.ok ? 200 : 503, result);
+  }
+
   // ------------------------------------------------ connectors
   // The sign-in window for a blocked source: POST /api/access/signin {url}.
   if (segments[0] === 'access' && segments[1] === 'signin' && req.method === 'POST') {
@@ -2413,7 +2467,7 @@ async function route(req, res) {
   if (segments[2] === 'job' && req.method === 'GET') {
     const job = await readJob(dataPath('jobs'), chat.id).catch(() => null);
     if (!job) return sendJson(res, 200, { job: null });
-    return sendJson(res, 200, { job: { title: job.title, state: job.state, ...progressOf(job), busy: !!chat.busy, messages: chat.messages.length, auto: !!autoJobs.get(chat.id)?.timer, ...(autoJobs.get(chat.id)?.wait ? { wait: waitView(autoJobs.get(chat.id).wait) } : {}), ...(scoreOf(job) ? { review: scoreOf(job) } : {}), next: job.items.filter((i) => !i.done).slice(0, 3).map((i) => i.text) } });
+    return sendJson(res, 200, { job: { title: job.title, state: job.state, ...progressOf(job), busy: !!chat.busy, messages: chat.messages.length, auto: !!autoJobs.get(chat.id)?.timer, ...(autoJobs.get(chat.id)?.wait ? { wait: waitView(autoJobs.get(chat.id).wait) } : {}), ...(scoreOf(job) ? { review: scoreOf(job) } : {}), tokens: (await readCost(dataPath('jobs'), chat.id).catch(() => null))?.total ?? 0, next: job.items.filter((i) => !i.done).slice(0, 3).map((i) => i.text) } });
   }
 
   // Side chat: a quick question beside the chat, answered by the Light class's models from the
