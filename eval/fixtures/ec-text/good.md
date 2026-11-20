@@ -215,3 +215,119 @@ sequenceDiagram
 
 ---
 
+## Module summary
+Online theft is remote, anonymous and global, so EC needs security across **six dimensions** (integrity, nonrepudiation, authenticity, confidentiality, privacy, availability), balanced against usability (9.1). Threats hit the **client, server and pipeline**: malware, phishing, hacking, breaches, card fraud, spoofing, sniffing and DoS, from outsiders and insiders alike (9.2). **Cryptography** answers most of them: symmetric and public-key encryption for confidentiality, hashes for integrity, **signatures with the sender's private key** for authenticity and nonrepudiation, digital envelopes for speed, and certificates/PKI for trust. Encryption covers 4 of 6 dimensions (9.3). **TLS, VPNs, firewalls, proxies, IDS** and a five-step **security plan** protect channels, networks and organisations (9.4). **Payments** run on card networks (CNP, five parties, six steps) whose limits, including social equity, pushed alternatives such as stored value, mobile/NFC/QR, crypto, EBPP and, in Vietnam, e-wallets and QR transfers (9.5). The legal layer makes **e-contracts and digital signatures** binding and protects personal data (9.6). M10 follows the order after payment into **fulfilment and logistics**.
+
+## Practice problems
+1. *(Recall)* List the six security dimensions with the customer's question for each.
+2. *(Recall)* Give the five steps of an e-commerce security plan.
+3. *(Application)* Classify each threat and the dimension it violates: (a) ransomware encrypts a shop's orders database; (b) a fake "Lazada" SMS with a login link; (c) an employee copies the customer list to a USB drive; (d) a botnet floods a site during 11.11.
+4. *(Application, calculation)* Using `toy_crypto.py`, generate keys with p = 47, q = 59, e = 17. Compute n, φ and d by hand (show d·e mod φ = 1), encrypt m = 99 and decrypt it.
+5. *(Application, calculation)* Rank risks by expected loss: A (value 2,000M, p = 0.08), B (800M, 0.30), C (4,000M, 0.02), D (600M, 0.5).
+6. *(Analysis)* Compare and contrast firewalls and proxy servers with a scenario where each is the right tool.
+7. *(Analysis)* Discuss the disadvantages of credit cards as the standard for online payment and how requiring them discriminates. Relate this to Vietnam's payment mix.
+8. *(Evaluation, open-ended)* A Vietnamese D2C cosmetics brand must choose payment options and security measures for its new site. Evaluate cards, e-wallets, VietQR and COD on cost, conversion, fraud risk and customer reach, and propose a security plan (five steps) proportionate to an SME. (350 words)
+
+## Full solutions
+> [!success]- Solution 1
+> Integrity (was my message altered?), nonrepudiation (can a party deny the action?), authenticity (who am I dealing with?), confidentiality (can others read my messages?), privacy (can I control how my information is used?), availability (can I access the site?) `[S8b s.3]`.
+
+> [!success]- Solution 2
+> Perform a risk assessment; develop a security policy; develop an implementation plan; create a security organisation; perform a security audit `[S8b s.33]`.
+
+> [!success]- Solution 3
+> (a) Malware (ransomware) → availability (and integrity).
+> (b) Phishing/smishing → authenticity (and confidentiality of credentials).
+> (c) Insider attack / data breach → confidentiality and privacy.
+> (d) DDoS → availability.
+
+> [!success]- Solution 4
+> $n = 47 \times 59 = 2773$; $\varphi = 46 \times 58 = 2668$.
+> Find $d$ with $17d \equiv 1 \pmod{2668}$: $d = 157$, since $17 \times 157 = 2669 = 2668 + 1$ ✓.
+> Encrypt: $c = 99^{17} \bmod 2773 = 2576$ (`pow(99,17,2773)`). Decrypt: $2576^{157} \bmod 2773 = 99$ ✓ (`pow(2576,157,2773)`).
+
+> [!success]- Solution 5
+> Expected losses: A $= 2{,}000 \times 0.08 = 160$; B $= 800 \times 0.30 = 240$; C $= 4{,}000 \times 0.02 = 80$; D $= 600 \times 0.5 = 300$.
+> Rank: **D (300) > B (240) > A (160) > C (80)**.
+> Note: C has the biggest single impact. Some firms also weight catastrophic, low-probability risks more heavily.
+
+> [!success]- Solution 6
+> Use the Lesson 9.4 table.
+> - Firewall scenario: allow only HTTPS to the web server and block everything else inbound.
+> - Proxy scenario: route all staff web traffic through a proxy that blocks malicious sites and hides internal IPs.
+> Both build a wall; firewalls filter packets by policy, while proxies mediate requests on clients' behalf `[LT p.312–314]`.
+
+> [!success]- Solution 7
+> Disadvantages: weak authentication of both parties; merchant risk from repudiation and chargebacks (CNP fraud); fees; **social equity**: people without cards (young, low-income, unbanked, rural, many in developing countries) can't buy, so a card requirement excludes them `[LT p.324–325]`.
+> Vietnam: card penetration is relatively low, so the market built around **COD, e-wallets (MoMo, ZaloPay, ShopeePay) and QR bank transfers**. QR is significantly boosting e-wallet and A2A transactions `[ESEA p.36]`.
+
+> [!success]- Solution 8
+> *Marking guide (10):* four methods compared on four criteria 4 · cost reasoning with numbers 2 · five-step plan tailored to an SME 3 · conclusion 1.
+> *Model:*
+> - **Payments**: offer e-wallets plus VietQR as the default (low fees, fast, high reach), cards for tourists and premium buyers with 3-D Secure, and COD only in the first months or for first-time buyers (to reduce refusals, require prepayment for repeat COD refusers).
+> - **Security plan**:
+>   1. Risk assessment: customer data highest, then admin accounts, then payment keys.
+>   2. Policy: no card data stored (use a PCI-DSS gateway), Decree 13 consent and privacy notice.
+>   3. Implementation: TLS everywhere, MFA for admins, a SaaS platform with WAF/DDoS protection, automatic backups.
+>   4. Organisation: one staff member owns security, phishing training, least-privilege access.
+>   5. Audit: quarterly access-log review, an annual pen test from the SaaS vendor.
+
+## Answer key: Check your understanding
+> [!success]- Answers 1–18
+> 1. Integrity, nonrepudiation, authenticity, confidentiality, privacy, availability.
+> 2. Any two: remote and nearly anonymous; legitimate-looking identities; the Internet wasn't designed with commercial security; cross-border prosecution is hard `[LT p.276–277]`.
+> 3. Any three: malware on VR endpoints; hardware endpoints; platform manipulation causing physical danger; harassment; identity and digital-currency theft; privacy and biometric tracking `[LT p.301]`.
+> 4. Client, server, communications pipeline `[S8b s.5]`.
+> 5. Spear phishing = targeted phishing; vishing = voice phishing; smishing = SMS phishing `[S8b s.9, s.12]`.
+> 6. Any five from Lesson 9.2's list.
+> 7. Message integrity, nonrepudiation, authentication, confidentiality `[S8b s.15]`.
+> 8. The **recipient's** public key `[S8b s.17]`.
+> 9. Public-key crypto is slow. The envelope encrypts the document with a fast symmetric key and only that small key with public-key crypto, solving both speed and key distribution `[S8b s.21]`.
+> 10. Any four: subject name, subject's public key, serial number, issue and expiry dates, CA's digital signature, other info `[S8b s.23]`.
+> 11. Risk assessment; security policy; implementation plan; security organisation; security audit.
+> 12. E.g. firewalls filter packets by policy (mostly inbound protection); proxies mediate and hide internal clients' outbound requests and can cache and filter content `[LT p.312–314]`.
+> 13. The client generates a session key, encrypts it with the server's public key (digital envelope) and sends it. Both then use the symmetric session key `[S8b s.27]`.
+> 14. Consumer, merchant, clearinghouse, merchant (acquiring) bank, card-issuing bank `[LT p.323]`.
+> 15. Security, merchant risk, cost, social equity (people without cards are excluded) `[S8a s.3]` `[LT p.324]`.
+> 16. NFC = short-range wireless tap between the phone and a terminal; QR = scanning a 2D code to authorise payment from a wallet or bank account `[LT p.327]`.
+> 17. The Law on E-Transactions 2023 (No. 20/2023/QH15), effective 1 July 2024 [Added context].
+> 18. An e-signature is any electronic data identifying and approving a signer. A digital signature is a PKI-based e-signature backed by a CA certificate.
+
+## Glossary (new terms)
+| Term | Meaning | Source |
+|---|---|---|
+| Integrity / nonrepudiation / authenticity / confidentiality / privacy / availability | The six dimensions of e-commerce security | `[S8b s.3]` `[LT p.279]` |
+| Malware: virus, worm, Trojan horse, ransomware, backdoor, bot/botnet, exploit kit, drive-by download | Types of malicious code | `[S8b s.8]` `[LT §5.2]` |
+| PUP (adware, spyware, browser parasite) | Potentially unwanted programs | `[S8b s.9]` |
+| Phishing / spear phishing / social engineering | Deceptive attempts to obtain information / targeted version / manipulating people | `[S8b s.9]` |
+| Vishing / smishing / madware | Voice phishing / SMS phishing / mobile adware | `[S8b s.12]` |
+| Hacker / cracker / hacktivism / cybervandalism | Unauthorised access; criminal hacker; political hacking; defacing sites | `[S8b s.10]` |
+| Spoofing / pharming / link farm | Forged identity / redirect to fake site / link-manipulation sites | `[S8b s.11]` `[LT p.292]` |
+| Sniffing / man-in-the-middle | Eavesdropping / intercepting communications | `[S8b s.12]` `[LT p.292]` |
+| DoS / DDoS | (Distributed) denial of service | `[S8b s.11]` |
+| Insider attack | Attack by employees or insiders | `[S8b s.12]` |
+| Encryption / cipher text | Transforming data so only sender and receiver can read it / encrypted text | `[S8b s.15]` |
+| Symmetric-key cryptography (DES, AES) | One shared key for encryption and decryption | `[S8b s.16]` |
+| Public-key cryptography / public key / private key | Asymmetric key pair | `[S8b s.17]` |
+| Hash function / hash (message) digest | Algorithm producing a fixed-length fingerprint of a message | `[S8b s.19]` |
+| Digital signature (chữ ký số) | Signed digest using the sender's private key | `[S8b s.19–20]` |
+| Digital envelope | Symmetric session key sent encrypted with the recipient's public key | `[S8b s.21]` |
+| Digital certificate / CA / PKI / PGP | Certificate binding identity to a public key / issuer / infrastructure / e-mail encryption package | `[S8b s.23]` |
+| SSL/TLS / session key | Secure negotiated client–server channel / temporary symmetric key | `[S8b s.26–27]` |
+| VPN / WPA2 | Secure remote access / Wi-Fi security standard | `[S8b s.26]` |
+| Firewall (packet filter, application gateway, NGFW) | Filters packets by security policy | `[S8b s.28]` |
+| Proxy server | Mediates clients' Internet communications | `[S8b s.28]` `[LT p.313]` |
+| IDS / IPS | Intrusion detection / prevention systems | `[S8b s.28]` |
+| Risk assessment / security policy / security organisation / security audit | Security-plan steps | `[S8b s.32–33]` |
+| Access controls / authentication / biometrics / authorisation | Who may access / verifying identity / physical traits / what each user may do | `[S8b s.32]` |
+| CNP (card-not-present) / MOTO | Card transactions without the physical card | `[LT p.323]` |
+| Merchant account / clearinghouse / issuing bank / acquiring bank | Card-payment parties | `[LT p.323]` |
+| Chargeback / repudiation | Reversal of a card charge after a dispute | `[LT p.324]` |
+| Social equity (payments) | Exclusion of people without credit cards | `[LT p.324]` |
+| Online stored-value system | PayPal-type payments from a balance or linked account | `[S8a s.5]` |
+| NFC / QR code payment / mobile wallet | Mobile payment technologies | `[S8a s.6]` `[LT p.327]` |
+| Digital cash / virtual currency / cryptocurrency / blockchain | Payment tokens and ledgers | `[S8a s.7]` `[LT p.328]` |
+| EBPP (biller-direct, consolidator) | Online bill presentment and payment models | `[S8a s.8–9]` |
+| Collection / letter of credit / remittance / letter of guarantee | B2B and trade payment instruments | `[S8a s.2]` + [Added context] |
+| MDR | Merchant discount rate (fee on card/e-wallet payments) | `[ESEA p.36]` |
+| E-contract / electronic signature | Contract formed by data messages / electronic signing data | [Added context] |

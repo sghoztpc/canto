@@ -17,7 +17,7 @@ import { PRESETS, API_PREFIX, createApiProvider, createApiStore, dropModelCache,
 import { appendPlaced, dropProvider, placeModels } from './lib/placement.js';
 // A tool call a model wrote as text (Claude's format or DeepSeek's), still run as a call.
 const textToolCall = (text) => invokeToolCall(text) ?? dsmlToolCall(text) ?? jsonToolCall(text);
-import { chainLabel, claudeLoad, entryLabel, resolveChain } from './lib/team.js';
+import { chainLabel, claudeLoad, deadEntries, entryLabel, resolveChain } from './lib/team.js';
 import { ROUTER_SYSTEM, answersQuestion, heuristic, manySources, parseRoute, routerMessage } from './lib/router.js';
 import { capEffort, effortPrompt, LADDER, GUIDE_PROMPT } from './lib/levels.js';
 // A message that only says to carry on. It keeps the grade of the turn it continues.
@@ -27,13 +27,15 @@ import { contextSize, fitMessages, foundSoFar, withExtraContext, WRAP_UP_NOTE } 
 import { RepeatGuard, repeatNote } from './lib/repeatguard.js';
 import { roleReady, planWriter, noModelNotice, nextInRole } from './lib/roles.js';
 import { WAIT_MS, REVIEW_WAIT_NOTICE, waitNotice, waitView } from './lib/jobwait.js';
-import { runJobTool, jobSummary, readJob, removeJob, progressOf, scoreOf, beginPlanning, setJobState, recordReview, addItems, setLocked, upsertSource, sourcesInventory, setAnswer, updateScorecardChecks, appendCost, readCost, costLine, MAX_ITEMS } from './lib/jobs.js';
+import { runJobTool, jobSummary, readJob, removeJob, progressOf, scoreOf, beginPlanning, setJobState, recordReview, addItems, setLocked, upsertSource, sourcesInventory, setAnswer, updateScorecardChecks, appendCost, readCost, readCostLines, costLine, MAX_ITEMS } from './lib/jobs.js';
 import { ANSWERS, afterAnswer, applySkips, blockerCard, blockerItems, cardText, checksAfterSkip, lastCardKey, retryItems, shouldPostCard, unansweredBlocked } from './lib/blockers.js';
 import { PLANNING_PROMPT, PLAN_REFUSAL, isApproval, refusedWhilePlanning, startsJob } from './lib/jobstate.js';
 import { probeSources, PROBE_FAILED, PROBE_TOOL } from './lib/probe.js';
 import { AUTO_DELAY_MS, AUTO_TEXT, LOCK_REFUSAL, autoGuard, computeLocks, decideAfterReview, detectOutputs, failUnvisited, isLocked, reviewOutputs, scorecardMessage, sourcesFromMessages } from './lib/jobloop.js';
 import { loadStandard, standardBrief } from './lib/standards.js';
-import { judgedReview, mergeSecondOpinion } from './lib/review.js';
+import { judgedReview, mergeSecondOpinion, MODULE_FILE_CAP } from './lib/review.js';
+import { needsOutline, OUTLINE_REFUSAL } from './lib/quotes.js';
+import { recordOutcome, learnedOrder, orderNote } from './lib/learnorder.js';
 import { classify, finalUrlOf, hostOf, originalOf, sourceUrl, resolveOrder, blockedNote, readRegistry, noteWorked, knownRoute, playwrightPathFromCommand } from './lib/access.js';
 import { cleanCrews, nextWorker, pickCrew, providerOf } from './lib/crew.js';
 import { MAX_HANDONS, PART_TIME_MS, WORKER_REFUSAL, WORKER_TOOL_LIMIT, createGate, mergeBlock, newTeamPart, parseSplit, splitPrompt, workerSystem, workerTask, workerToolAllowed, READ_FILE_TOOLS, READ_FIRST, FINDINGS_REFUSAL, findingsDirOf, findingsFiles, writeFinding } from './lib/teamrun.js';
@@ -431,6 +433,8 @@ async function runCall(call, part, chat, workspace, turn, emit, signal, { sub = 
     if ((call.name === 'write_file' || call.name === 'edit_file') && workspace?.length && typeof call.args?.path === 'string') {
       const locked = (await readJob(dataPath('jobs'), chat.id).catch(() => null))?.locked;
       if (isLocked(locked, workspace[0], call.args.path)) throw new ToolError(LOCK_REFUSAL);
+      // Outline first (C25): in a course job, a module is written only after the course map has a Units table.
+      if (call.name === 'write_file' && await outlineMissing(chat, workspace[0], call.args.path)) throw new ToolError(OUTLINE_REFUSAL);
     }
     if (sub &&!sub.agent.tools.includes(call.name)) {
       throw new ToolError(isDelegate
@@ -540,11 +544,36 @@ async function runCall(call, part, chat, workspace, turn, emit, signal, { sub = 
 async function runReadImages(roots, args, signal) {
   const { real } = await resolveInside(roots, args?.path);
   try {
-    return await readImages(real, { installDir: ROOT, dataDir: dataPath(''), signal });
+    return await readImages(real, { installDir: ROOT, dataDir: dataPath(''), signal, describe: describeImage });
   } catch (err) {
     if (err instanceof ImageError) throw new ToolError(err.message);
     throw err;
   }
+}
+
+// The vision step for slides the OCR could not read ([needs-vision]): the first model on the writer list that
+// reads images (Codex or Claude) copies the slide's text and describes its figures. It throws when none can, so
+// the slide stays marked [needs-vision] and the read says why.
+const VISION_PROMPT = 'This is one slide or page from course material. For a student\'s study notes: first copy every piece of visible text word for word (title, bullets, labels, numbers, formulas). Then describe each chart, diagram, table or picture: what it shows, its axes, values or parts, and its main point. Plain text. No preamble.';
+const IMAGE_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp' };
+async function describeImage({ file, signal }) {
+  const mime = IMAGE_MIME[path.extname(file).toLowerCase()];
+  if (!mime) throw new Error('the vision step reads PNG, JPEG, GIF, WebP and BMP only');
+  const { ready } = await roleCandidates('writer');
+  const base64 = (await readFile(file)).toString('base64');
+  for (const c of ready.filter((r) => r.provider === 'codex' || r.provider === 'claude')) {
+    try {
+      let text = '';
+      for await (const chunk of providers[c.provider].stream({ system: 'You read images for a study-notes tool.', messages: [{ role: 'user', text: VISION_PROMPT, attachments: [{ mime, base64 }] }], model: c.model, effort: 'medium', signal })) {
+        if (typeof chunk === 'string') text += chunk;
+      }
+      if (text.trim().length > 20) return `${text.trim()}\n(${c.provider}:${c.model})`;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      console.error(`Vision with ${c.provider}:${c.model} failed:`, err.message);
+    }
+  }
+  throw new Error('no model on the writer list that reads images (Codex or Claude) could describe it now');
 }
 
 // ---------------------------------------------------------------- subagents
@@ -581,7 +610,28 @@ async function roleCandidates(role) {
   for (const id of new Set(entries.map((e) => e.split(':')[0]))) {
     if (providers[id]) status[id] = await providers[id].available().catch((err) => ({ available: false, reason: err.message }));
   }
-  return roleReady(settings.roles, role, status, { resting, load: claudeLoad(usage.summary()) });
+  const result = roleReady(settings.roles, role, status, { resting, load: claudeLoad(usage.summary()) });
+  // The writer list, reordered by review results (lib/learnorder.js), unless the user turned it off.
+  if (role === 'writer' && settings.learnOrder !== false) {
+    const { order, moved } = learnedOrder(result.ready, await modelScores(), classRank);
+    return { ...result, ready: order, moved };
+  }
+  return result;
+}
+// light 1, standard 2, heavy 3: the model's class in the team lists (2 when it is in none).
+function classRank(provider, model) {
+  const has = (list) => (settings.team?.[list] ?? []).some((e) => e === `${provider}:${model}`);
+  return has('heavy') ? 3 : has('standard') ? 2 : has('light') ? 1 : 2;
+}
+const scoresFile = () => dataPath('model-scores.json');
+const modelScores = async () => JSON.parse(await readFile(scoresFile(), 'utf8').catch(() => '{}') || '{}');
+// After a review round: the round's pass rate goes to every writer model that worked in that round.
+async function learnFromRound(chatId, card) {
+  const writers = (await readCostLines(dataPath('jobs'), chatId)).filter((l) => l.role === 'writer' && l.round === card.round).map((l) => l.model);
+  const total = card.checks.length;
+  if (!writers.length || !total) return;
+  const passed = card.checks.filter((c) => c.status === 'pass').length;
+  await writeFile(scoresFile(), JSON.stringify(recordOutcome(await modelScores(), writers, passed / total), null, 2));
 }
 // The first model of a role that can run now, as {provider, model}, or null. The reviewer caller (the
 // review loop, Phase 5) uses pickRole('reviewer').
@@ -870,16 +920,44 @@ async function startSignin(url, chatId = null) {
   }
 }
 
+// Outline first: true when the file is a new module (Mxx - ...) of a course output and that course's map has no
+// Units table yet. Files that already exist, and jobs with no course output, are never held up.
+async function outlineMissing(chat, root, file) {
+  const job = await readJob(dataPath('jobs'), chat.id).catch(() => null);
+  if (!job || job.state !== 'working' || !job.outputs?.some((o) => o.standard === 'course')) return false;
+  const abs = path.resolve(root, file);
+  if (!/^M\d\d - /i.test(path.basename(abs))) return false;
+  if (await stat(abs).then(() => true, () => false)) return false;
+  const map = await readFile(path.join(path.dirname(abs), '00 - Course Map.md'), 'utf8').catch(() => null);
+  return needsOutline(path.basename(abs), map);
+}
+
+// Every team and role list entry whose model its provider no longer offers. Logged, kept in data/dead-models.json
+// and shown by GET /api/models/dead, so a list does not silently shrink.
+let deadModels = { at: null, entries: [] };
+async function checkDeadModels() {
+  const lists = {};
+  for (const [k, v] of Object.entries(settings.team ?? {})) if (Array.isArray(v)) lists[`team.${k}`] = v;
+  for (const [k, v] of Object.entries(settings.roles ?? {})) if (Array.isArray(v)) lists[`roles.${k}`] = v;
+  const ids = new Set(Object.values(lists).flat().map((e) => String(e).split(':')[0]));
+  const status = {};
+  for (const id of ids) if (providers[id]) status[id] = await providers[id].available().catch(() => ({ available: false }));
+  deadModels = { at: new Date().toISOString(), entries: deadEntries(lists, status) };
+  await writeFile(dataPath('dead-models.json'), JSON.stringify(deadModels, null, 2)).catch(() => {});
+  if (deadModels.entries.length) console.warn(`These list entries name a model their provider no longer offers (remove or replace them in Settings): ${deadModels.entries.map((e) => `${e.list}: ${e.entry}`).join(', ')}`);
+  return deadModels;
+}
+
 // The judged review with the reviewer list: the first reviewer that gives a usable answer judges; then a second,
 // different reviewer re-judges only the checks that failed (lib/review.js mergeSecondOpinion). Returns the
 // judgedReview shape plus `reviewer` and `models` ({"provider:model": tokens}).
-async function judgeWithReviewers({ standard, checks, files, sources = [], inventory = '', signal }) {
-  const { ready } = await roleCandidates('reviewer');
-  if (!ready.length) return { ok: false, error: 'No reviewer model can run now.', checks: [], usage: {} };
+async function judgeWithReviewers({ standard, checks, files, sources = [], inventory = '', signal, fileCap }) {
+  const { ready, skipped } = await roleCandidates('reviewer');
+  if (!ready.length) return { ok: false, error: 'No reviewer model can run now.', checks: [], usage: {}, skipped };
   const models = {};
   const usage = { calls: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
   const run = async (c, todo) => {
-    const r = await judgedReview({ provider: providers[c.provider], model: c.model, effort: c.effort ?? 'high', standard, checks: todo, inventory, files, sources, signal });
+    const r = await judgedReview({ provider: providers[c.provider], model: c.model, effort: c.effort ?? 'high', standard, checks: todo, inventory, files, sources, signal, ...(fileCap ? { fileCap } : {}) });
     const t = (models[`${c.provider}:${c.model}`] ??= { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
     for (const k of Object.keys(t)) t[k] += Number(r.usage?.[k]) || 0;
     for (const k of Object.keys(usage)) usage[k] += Number(r.usage?.[k]) || 0;
@@ -898,12 +976,15 @@ async function judgeWithReviewers({ standard, checks, files, sources = [], inven
   const other = ready.find((c) => `${c.provider}:${c.model}` !== `${reviewer.provider}:${reviewer.model}`);
   let result = first.checks;
   let second = null;
+  let secondError = '';
   if (failedIds.size && other) {
     const todo = (checks ?? standard.checks).filter((c) => failedIds.has(c.id));
     const r = await run(other, todo);
-    if (r.ok) { result = mergeSecondOpinion(first.checks, r.checks); second = other; }
+    if (r.ok) { result = mergeSecondOpinion(first.checks, r.checks); second = other; } else secondError = `${other.provider}:${other.model}: ${String(r.error).slice(0, 200)}`;
   }
-  return { ok: true, checks: result, usage, models, reviewer, second };
+  // noSecond: why no second opinion was asked (shown by the test set; a job's scorecard says nothing).
+  const noSecond = second ? '' : !failedIds.size ? 'nothing failed' : !other ? `no second reviewer can run (${skipped.map((x) => `${x.entry}: ${x.why}`).join('; ') || 'the reviewer list has one model'})` : `the second reviewer gave no usable answer (${secondError})`;
+  return { ok: true, checks: result, usage, models, reviewer, second, noSecond };
 }
 
 // Every item is ticked: the review. It runs in the server (not as a model turn): structure checks in
@@ -936,6 +1017,8 @@ async function runJobReview(chat) {
       return abs.endsWith('.md') && path.dirname(abs) === path.resolve(root, o.path);
     });
     const sources = sourcesFromMessages(chat.messages, { exclude: within });
+    // Every read result of the job (not only the newest 40), for the quote check (C24): a quote must be in what was read.
+    const quoteSources = sourcesFromMessages(chat.messages, { exclude: within, max: 5000, agents: true });
     // The first reviewer that can run reviews. If its review fails (a limit, an unusable answer), the next one on the
     // list tries; the failures reported are the last one's.
     // judgeWithReviewers walks the reviewer list (the next one tries when one fails) and asks a second,
@@ -944,6 +1027,7 @@ async function runJobReview(chat) {
       root, outputs, sources, signal: abort.signal,
       inventory: sourcesInventory(job.sources) || undefined, // The recorded inventory; else the reviewer sees what the job read.
       loadStandard: (name) => loadStandard(name, { dataDir: dataPath('') }),
+      quoteSources,
       judge: async (args) => { const r = await judgeWithReviewers(args); if (r.reviewer) reviewer = r.reviewer; return r; },
     });
     const { usage, filesByOutput, failures } = reviewed;
@@ -957,6 +1041,8 @@ async function runJobReview(chat) {
     const note = detected ? `No output folder was declared, so these folders were reviewed: ${outputs.map((o) => o.path).join(', ')}.` : expanded.length ? `These subject folders were not declared but hold notes, so they were reviewed too: ${expanded.join(', ')}.` : '';
     const card = await recordReview(dir, chat.id, { results: applySkips(results, job.sources), usage, note });
     for (const [model, u] of Object.entries(usage.models ?? {})) await appendCost(dir, chat.id, { role: 'reviewer', model, round: card.round, ...u }).catch(() => {});
+    await learnFromRound(chat.id, card).catch((err) => console.error('Could not record the writer results:', err.message));
+    const learned = settings.learnOrder !== false ? orderNote((await roleCandidates('writer').catch(() => ({}))).moved ?? []) : '';
     const after = await readJob(dir, chat.id);
     const decision = decideAfterReview({ card, existing: after.items.filter((i) => !i.done).map((i) => i.text), capacity: MAX_ITEMS - after.items.length });
     if (decision.fixes.length) await addItems(dir, chat.id, decision.fixes);
@@ -968,9 +1054,12 @@ async function runJobReview(chat) {
     if (asking && !toAsk.length && !unansweredBlocked(after.sources).length) decision.state = 'stopped';
     await setJobState(dir, chat.id, decision.state);
     const spent = costLine(await readCost(dir, chat.id).catch(() => null));
-    serverSays(chat, `${scorecardMessage(card, decision, { note })}${spent ? `\n${spent}` : ''}`, { provider: reviewer.provider, model: reviewer.model, review: true });
+    serverSays(chat, `${scorecardMessage(card, decision, { note })}${spent ? `\n${spent}` : ''}${learned ? `\n${learned}` : ''}`, { provider: reviewer.provider, model: reviewer.model, review: true });
     if (decision.state === 'asking') await postBlockerCard(chat, after);
     carryOn = decision.state === 'working';
+    // A review round is progress: the 40-turn cap counts again from zero for the fixes it added. The stall rule
+    // (no newly passed check for three rounds) still ends a job that is not getting anywhere.
+    if (carryOn) Object.assign(st, { count: 0, idleTurns: 0 });
   } catch (err) {
     if (abort.signal.aborted) { st.stopped = true; serverSays(chat, 'The review was stopped.'); } else {
       console.error('Review failed:', err.message);
@@ -2250,6 +2339,12 @@ async function route(req, res) {
     return sendJson(res, 405, { error: 'Method not allowed' });
   }
 
+  // GET /api/models/dead: list entries whose model is gone (?check=1 checks again now).
+  if (segments[0] === 'models' && segments[1] === 'dead' && req.method === 'GET') {
+    if (new URL(req.url, 'http://localhost').searchParams.get('check') === '1') await checkDeadModels();
+    return sendJson(res, 200, deadModels);
+  }
+
   // ------------------------------------------------ the test set (eval/run.mjs)
   // POST /api/eval/review {files: [{path, text}], checks: ["C16", ...], inventory?, sources?}: the judged review,
   // run exactly as a job's review runs it (the reviewer list, the second opinion), on files the test set sends.
@@ -2260,7 +2355,8 @@ async function route(req, res) {
     const standard = await loadStandard(typeof body.standard === 'string' ? body.standard : 'course', { dataDir: dataPath('') });
     const ids = new Set(Array.isArray(body.checks) ? body.checks : []);
     const checks = standard.checks.filter((c) => (ids.size ? ids.has(c.id) : c.kind === 'judged'));
-    const result = await judgeWithReviewers({ standard, checks, files, sources: Array.isArray(body.sources) ? body.sources : [], inventory: typeof body.inventory === 'string' ? body.inventory : '(a test-set module; no source inventory)' });
+    // Providers need a signal (Claude's listens on it); a test review gets 20 minutes.
+    const result = await judgeWithReviewers({ signal: AbortSignal.timeout(20 * 60_000), fileCap: MODULE_FILE_CAP, standard, checks, files, sources: Array.isArray(body.sources) ? body.sources : [], inventory: typeof body.inventory === 'string' ? body.inventory : '(a test-set module; no source inventory)' });
     return sendJson(res, result.ok ? 200 : 503, result);
   }
 
@@ -2756,6 +2852,8 @@ process.on('exit', () => { for (const shell of shells) { try { shell.kill(); } c
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`Canto is running at http://localhost:${PORT}`);
+  // A minute after start (OmniRoute and the API hosts are up by then): list entries whose model is gone.
+  setTimeout(() => checkDeadModels().catch((err) => console.error('Dead-model check failed:', err.message)), 60_000).unref();
   tickSchedule();
   setInterval(tickSchedule, 20_000).unref();
 });

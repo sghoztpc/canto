@@ -4,21 +4,28 @@
 const LESSON = /^## Lesson /m;
 const VIET = /[ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹđ]/i;
 
-// A module -> {head, lessons: [text]}. Each lesson text starts with its "## Lesson" line.
+// A module -> {head, lessons: [text], tail}. Each lesson text starts with its "## Lesson" line. The tail is what
+// follows the last lesson (module summary, practice, answer key, glossary): the answers often live there.
 export function splitLessons(text) {
   const parts = String(text).split(/(?=^## Lesson )/m);
   const head = LESSON.test(parts[0]) ? '' : parts.shift();
-  return { head, lessons: parts };
+  let tail = '';
+  if (parts.length) {
+    const last = parts.at(-1);
+    const at = last.search(/^## (?!Lesson )/m);
+    if (at > 0) { tail = last.slice(at); parts[parts.length - 1] = last.slice(0, at); }
+  }
+  return { head, lessons: parts, tail };
 }
-export const joinLessons = ({ head, lessons }) => head + lessons.join('');
+export const joinLessons = ({ head, lessons, tail = '' }) => head + lessons.join('') + tail;
 
-// The opening of a module plus the lessons numbered in `nums` ("3.1"), in the module's order.
+// The opening of a module, the lessons numbered in `nums` ("3.1") in the module's order, and the module's tail.
 export function pickLessons(text, nums) {
-  const { head, lessons } = splitLessons(text);
+  const { head, lessons, tail } = splitLessons(text);
   const want = (l) => nums.some((n) => l.startsWith(`## Lesson ${n}`) && !/\d/.test(l.charAt(`## Lesson ${n}`.length)));
   const picked = lessons.filter(want);
   if (picked.length !== nums.length) throw new Error(`Found ${picked.length} of the lessons ${nums.join(', ')}.`);
-  return joinLessons({ head, lessons: picked.map((l) => (l.endsWith('\n') ? l : `${l}\n`)) });
+  return joinLessons({ head, lessons: picked.map((l) => (l.endsWith('\n') ? l : `${l}\n`)), tail });
 }
 
 // The body of "### n. ..." in one lesson: [start of body, end of body], or null.
@@ -56,11 +63,13 @@ export const FLAW_IDS = Object.keys(FLAWS);
 export function variants(good) {
   const parts = splitLessons(good);
   const last = parts.lessons.length - 1;
+  // The tail keeps its answers in `flawed` (only the last lesson is broken); `thin` has no tail at all.
   const flawed = {
     head: FLAWS.C21.apply(parts.head),
     lessons: parts.lessons.map((l, i) => FLAW_IDS.reduce((t, id) => (i === last || id === 'C21' ? FLAWS[id].apply(t) : t), l)),
+    tail: FLAWS.C21.apply(parts.tail),
   };
-  const thin = { head: FLAWS.C21.apply(parts.head), lessons: parts.lessons.map((l) => FLAW_IDS.reduce((t, id) => FLAWS[id].apply(t), l)) };
+  const thin = { head: FLAWS.C21.apply(parts.head), lessons: parts.lessons.map((l) => FLAW_IDS.reduce((t, id) => FLAWS[id].apply(t), l)), tail: '' };
   return {
     good: { text: good, expect: [] },
     flawed: { text: joinLessons(flawed), expect: FLAW_IDS },

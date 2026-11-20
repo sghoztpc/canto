@@ -269,3 +269,145 @@ After standardising, both features have variance 1, so PC1 points at 45° (0.707
 
 ---
 
+## Module summary
+High dimensions empty out space and flatten distances, which is the curse that motivates reduction (10.1). PCA rotates centred data onto its eigenvector axes; each component's variance is its eigenvalue. The by-hand 4-point example (λ = 15.07, 0.27; 98.3%) matches scikit-learn exactly. The number of components is a choice (elbow, threshold, Kaiser, or CV), and scaling is a prerequisite: unscaled wine "explains" 99.8% with one feature, proline (10.2). SVD computes PCA stably, Truncated SVD handles sparse text, Incremental PCA handles streams, and Kernel PCA unrolls curved structure. The slide's LSA toy has wrong singular values (3.925/2.828, not 3.82/2.41) (10.3). t-SNE maps local neighbourhoods to 2-D with heavy-tailed similarities: read clusters, not distances, and never use it as a model feature (10.4). Finally, reconstruction error equals the discarded eigenvalues. PCA belongs inside pipelines, with K tuned by CV (10 of 30 components on breast cancer). The slide's "75% on noise" leakage claim fails (≈ chance), because unsupervised steps can't leak labels. That's the decisive contrast with M09's supervised selection (10.5).
+
+## Practice problems
+
+**P10.1 (recall).** Choose a method: (a) 2-D visual map of 5,000 customer embeddings; (b) compress 300 correlated macro indicators before a regression; (c) reduce a 2 M × 50 k sparse click matrix; (d) separate two interleaved spirals for a linear classifier; (e) reduce features while keeping regulator-readable variables.
+
+**P10.2 (calculation: PCA).** $X$ = (2, 0), (0, 2), (4, 4), (6, 6). Compute the covariance matrix, the eigenvalues, PC1, and the EVR of PC1.
+
+**P10.3 (calculation: EVR rules).** λ = (2.5, 1.5, 0.6, 0.3, 0.1) from standardised data. Give K for Kaiser, 90% and 95%, and say which you'd use for a 2-D plot and which for a model.
+
+**P10.4 (application).** On `load_digits`, plot cumulative EVR, report K for 80/90/95%, and reconstruct one digit from K = 10 and K = 30 components. How many pixels' worth of information does each keep?
+
+**P10.5 (analysis: scaling).** On wine, compare logistic regression accuracy (5-fold CV) for: PCA(2) without scaling, PCA(2) with scaling, and LDA(2) with scaling. Explain the ranking.
+
+**P10.6 (debugging).** Find the problems:
+```python
+# ⚠ contains intentional bugs
+Z = PCA(n_components=10).fit_transform(X)                         # (a) X = TF-IDF sparse matrix, 200k terms
+X_tr, X_te = train_test_split(Z)                                  # (b)
+emb = TSNE(2).fit(X_train); emb.transform(X_test)                 # (c)
+PCA(n_components=0.95).fit(X_mixed_units)                         # (d) income (VND) + age + ratio features
+```
+
+**P10.7 (analysis: leakage experiment).** Repeat M09's noise experiment with `SelectKBest(k=20)` and with `PCA(20)`, both leaky and guarded, on N = 200, P = 2000. Report all four CV accuracies and explain the pattern in two sentences.
+
+**P10.8 (open-ended).** A Vietnamese e-commerce firm has 120 behavioural features per customer (sessions, category views, basket stats) and wants (a) a segmentation map for marketing and (b) a churn model. Recommend a reduction strategy for each goal, with justification, pitfalls and validation.
+
+## Full solutions
+
+> [!success]- P10.1 solution
+> (a) **t-SNE or UMAP** (exploratory map; UMAP if new customers must be placed later). (b) **Standardised PCA** inside the regression pipeline, with K tuned by CV. (c) **TruncatedSVD** (sparse; never centre). (d) **KernelPCA (RBF)**, tuning γ. (e) **Feature selection** (M09), not reduction: components aren't readable variables [L9 s61].
+
+> [!success]- P10.2 solution
+> Mean (3, 3); centred: (−1, −3), (−3, −1), (1, 1), (3, 3).
+> $s_{11} = (1+9+1+9)/3 = 6.667$; $s_{22}$ = same = 6.667; $s_{12} = (3+3+1+9)/3 = 5.333$.
+> λ = 6.667 ± 5.333, so **12.0 and 1.333**. PC1 = $(1, 1)/\sqrt2$ (equal variances, positive covariance). EVR₁ = 12/13.333 = **90%**.
+> ```python
+> P = PCA().fit(np.array([[2, 0], [0, 2], [4, 4], [6, 6]], dtype=float))
+> print(P.explained_variance_.round(3), P.explained_variance_ratio_.round(3), P.components_[0].round(3))
+> # [12.  1.333] [0.9 0.1] [0.707 0.707]
+> ```
+
+> [!success]- P10.3 solution
+> EVR = 0.50, 0.30, 0.12, 0.06, 0.02; cumulative = 0.50, 0.80, 0.92, 0.98, 1.00.
+> **Kaiser:** K = 2 (λ > 1). **90%:** K = 3. **95%:** K = 4.
+> For a 2-D plot, use PC1–PC2 (80% of the variance, so say what's lost). For a model, tune K by CV (Lesson 10.5); the variance rules are only starting points.
+
+> [!success]- P10.4 solution
+> ```python
+> import matplotlib.pyplot as plt
+> d = load_digits().data
+> cum = np.cumsum(PCA().fit(d).explained_variance_ratio_)
+> print([int(np.argmax(cum >= a)) + 1 for a in (0.80, 0.90, 0.95)])     # [13, 21, 29]
+> fig, axes = plt.subplots(1, 3, figsize=(6, 2))
+> for ax, K in zip(axes, [None, 10, 30]):
+>     img = d[0] if K is None else PCA(K).fit(d).inverse_transform(PCA(K).fit(d).transform(d[:1]))[0]
+>     ax.imshow(img.reshape(8, 8), cmap="gray"); ax.set_title("original" if K is None else f"K={K}"); ax.axis("off")
+> ```
+> 80% needs **13**, 90% needs **21**, and 95% needs **29** of the 64 components. K = 10 gives a blurry but recognisable digit; K = 30 is close to the original. With 10 numbers instead of 64 pixels you keep the shape, and that's PCA as compression [PDSH ch45].
+
+> [!success]- P10.5 solution
+> ```python
+> runs = {"PCA2 no scaling": Pipeline([("pca", PCA(2)), ("clf", LogisticRegression(max_iter=5000))]),
+>         "PCA2 scaled": Pipeline([("s", StandardScaler()), ("pca", PCA(2)), ("clf", LogisticRegression(max_iter=1000))]),
+>         "LDA2 scaled": Pipeline([("s", StandardScaler()), ("lda", LinearDiscriminantAnalysis(n_components=2)),
+>                                  ("clf", LogisticRegression(max_iter=1000))])}
+> print({k: round(float(cross_val_score(v, Xw, yw, cv=5).mean()), 3) for k, v in runs.items()})
+> # {'PCA2 no scaling': 0.697, 'PCA2 scaled': 0.955, 'LDA2 scaled': 0.983}
+> ```
+> Ranking: **LDA2 scaled (0.983) > PCA2 scaled (0.955) ≫ PCA2 unscaled (0.697)**. Unscaled PC1 is essentially proline, so most of the class information in the other 12 features is lost. Scaled PCA keeps the main variance structure, which happens to separate the cultivars well. LDA explicitly maximises class separation.
+
+> [!success]- P10.6 solution
+> (a) Standard PCA centres the sparse matrix, which densifies it (memory blow-up). Use `TruncatedSVD` [L9 s25].
+> (b) PCA was fitted on all rows before splitting (leakage in principle). Split first, then fit the scaler and PCA on the training set inside a pipeline [L9 s56].
+> (c) `TSNE` has no `.transform()` for new points; `fit` then `transform` raises `AttributeError`. Use PCA/UMAP for out-of-sample embedding [L9 s46].
+> (d) Mixed units: VND income dominates the variance. Standardise first [L9 s19].
+
+> [!success]- P10.7 solution
+> ```python
+> from sklearn.feature_selection import SelectKBest, f_classif
+> rng = np.random.default_rng(3)
+> Xn, yn = rng.standard_normal((200, 2000)), rng.integers(0, 2, 200)
+> clf = LogisticRegression(max_iter=1000)
+> res = {"select leaky": cross_val_score(clf, SelectKBest(f_classif, k=20).fit_transform(Xn, yn), yn, cv=5).mean(),
+>        "select guarded": cross_val_score(Pipeline([("s", SelectKBest(f_classif, k=20)), ("m", clf)]), Xn, yn, cv=5).mean(),
+>        "pca leaky": cross_val_score(clf, PCA(20, svd_solver="full").fit_transform(Xn), yn, cv=5).mean(),
+>        "pca guarded": cross_val_score(Pipeline([("p", PCA(20, svd_solver="full")), ("m", clf)]), Xn, yn, cv=5).mean()}
+> print({k: round(float(v), 2) for k, v in res.items()})
+> # {'select leaky': 0.78, 'select guarded': 0.49, 'pca leaky': 0.54, 'pca guarded': 0.56}
+> ```
+> "Select leaky" reaches **0.78** on pure noise; the other three sit at chance (0.49–0.56). *Two sentences:* the supervised selector saw every row's label and kept the noise features that happened to correlate with them, so CV measured its own coincidences. PCA never sees labels, so fitting it on all rows can't manufacture predictive signal, though it should still live inside the pipeline.
+
+> [!success]- P10.8 model answer
+> **(a) Segmentation map.** Standardise; optional PCA to ~20–30 components (denoise; check the cumulative EVR); then **UMAP** (or t-SNE) to 2-D for the map. Pitfalls: don't read inter-cluster distances or cluster sizes; try several seeds and perplexities/neighbour counts; colour by known attributes (spend, tenure) to interpret. If segments must be assigned to *new* customers, cluster in the PCA space (k-means) and use UMAP only for display.
+> **(b) Churn model.** A pipeline of scaler → PCA (K tuned by CV) → classifier, compared against feature selection (M09) and a no-reduction baseline. If marketing needs explanations ("why will this customer churn?"), prefer selection: components are mixtures. Validate on a later time period, with all fitting inside folds.
+
+## Answer key: Check your understanding
+
+> [!success]- Answers 1–15
+> 1. The Lagrangian's stationarity condition is $Sv = \lambda v$, so the maximiser is the eigenvector with the largest eigenvalue, and the variance achieved is λ [L9 s8].
+> 2. tr = 7, det = 10 − 4 = 6, so λ² − 7λ + 6 = 0 gives **λ = 6, 1**; EVR₁ = 6/7 = **85.7%**.
+> 3. It becomes **diagonal**: the scores are uncorrelated, with variances λ₁, λ₂, … [L9 s13].
+> 4. EVR = 0.50, 0.30, 0.12, 0.06, 0.02. Kaiser K = 2; 90% → K = 3 (0.92); 95% → K = 4 (0.98).
+> 5. Proline's values are in the hundreds to thousands, so its variance dwarfs everything else and PCA, maximising raw variance, aligns PC1 with it [L9 s19].
+> 6. It keeps the smallest number of components whose cumulative EVR is at least 90% [L9 s17].
+> 7. λ = σ²/(N−1) = (400, 100, 25)/100 = **4, 1, 0.25**; EVR₁ = 4/5.25 = **76.2%**.
+> 8. PCA centres the data, turning almost all the zeros into non-zeros, so the matrix becomes dense and won't fit in memory. Use TruncatedSVD [L9 s25].
+> 9. $z_1 = (0, 10) \cdot (0.8, 0.6) = 6$, so $\hat x = 6(0.8, 0.6) = (4.8, 3.6)$.
+> 10. Roughly the number of effective nearest neighbours each point considers [L9 s44].
+> 11. Its heavy tail gives moderate distances more probability, which pushes dissimilar points apart and relieves the crowding of many neighbours into 2-D [L9 s40].
+> 12. It has no `.transform()`: embedding a new point requires re-running the whole optimisation [L9 s46].
+> 13. SSE = (N−1)(λ₂ + λ₃) = 10 × 4 = **40**.
+> 14. PCA never uses y, so it can't learn which directions correlate with the (random) validation labels.
+> 15. At most **3** (C − 1).
+
+## Glossary
+
+| Term (Vietnamese) | Meaning | Source |
+|---|---|---|
+| Dimensionality reduction (giảm chiều dữ liệu) | map P features to K ≪ P new coordinates | [L9 s2] |
+| Curse of dimensionality | sparsity and distance concentration in high dimensions | [L9 s5] |
+| Covariance matrix S | $X_c^\top X_c/(N-1)$; variances on the diagonal | [L9 s7] |
+| Eigenvalue / eigenvector (trị riêng / vectơ riêng) | $Sv = \lambda v$: scale / direction | [L9 s8] |
+| Principal component (thành phần chính) | eigenvector of S; its score variance = λ | [L9 s8] |
+| Explained variance ratio | $\lambda_k/\sum\lambda_j$ | [L9 s14] |
+| Scree plot / elbow | λ vs k; keep up to the bend | [L9 s14] |
+| Kaiser–Guttman rule | keep λ > 1 on standardised data | [L9 s14] |
+| Correlation-matrix PCA | PCA on standardised data | [L9 s19] |
+| Whitening | rescale scores to unit variance | [L9 s17] |
+| SVD (phân tích giá trị suy biến) | $X = U\Sigma V^\top$ | [L9 s23] |
+| Eckart–Young theorem | truncated SVD = best rank-K approximation | [L9 s24] |
+| Truncated SVD / LSA | uncentred SVD for sparse text / latent topics | [L9 s25] |
+| Incremental PCA | mini-batch PCA for out-of-core data | [L9 s30] |
+| Kernel PCA | PCA in a kernel-induced feature space | [L9 s32] |
+| Manifold hypothesis | data lie near a low-dimensional curved surface | [L9 s38] |
+| t-SNE | KL-matching of Gaussian (high-D) and Student-t (low-D) similarities | [L9 s39–s43] |
+| Perplexity | $2^{H(P_i)}$, the effective neighbour count | [L9 s44] |
+| Crowding problem | too little room in 2-D for high-D neighbourhoods | [L9 s40] |
+| UMAP | topological manifold embedding with `.transform()` | [L9 s47] |
+| Reconstruction error | $\lVert x - \hat x\rVert^2$; mean = discarded λ's | [L9 s52] |
+| LDA (as reduction) | supervised; maximises class separation; ≤ C − 1 components | [DPML] |

@@ -235,17 +235,19 @@ test('the reviewer is given the recorded inventory, and the stand-in only when t
   const root = await mkdtemp(path.join(os.tmpdir(), 'canto-inv-'));
   await mkdtempFiles(root);
   const standard = await loadStandard('course');
-  const ids = standard.checks.filter((c) => c.kind === 'judged' || c.id === 'C22').map((c) => c.id);
-  const reply = JSON.stringify({ checks: ids.map((id) => ({ id, status: 'pass' })) });
+  // The stand-in answers exactly the ids it is asked (course-wide checks, then each module's).
+  const reply = (text) => JSON.stringify({ checks: [...text.matchAll(/^- (C\d+) · /gm)].map((m) => ({ id: m[1], status: 'pass' })) });
   const seen = [];
-  const provider = { async *stream({ messages }) { seen.push(messages[0].text); yield reply; } };
+  const provider = { async *stream({ messages }) { seen.push(messages[0].text); yield reply(messages[0].text); } };
   const sources = [{ id: 'L1.txt', tool: 'read_file', text: 'slide text '.repeat(40) }];
   await reviewOutputs({ root, outputs: [{ path: 'A', standard: 'course' }], loadStandard: (n) => loadStandard(n), provider, model: 'm', sources, inventory: '- https://b.example/2 | needs-login | blocked' });
   await reviewOutputs({ root, outputs: [{ path: 'A', standard: 'course' }], loadStandard: (n) => loadStandard(n), provider, model: 'm', sources });
+  // Each review is two calls: the course-wide checks, then the one module's checks (C12 with the excerpts).
+  assert.equal(seen.length, 4);
   assert.match(seen[0], /- https:\/\/b\.example\/2 \| needs-login \| blocked/);
   assert.ok(!seen[0].includes('- L1.txt (read_file')); // The recorded inventory replaces the stand-in...
-  assert.ok(seen[0].includes('<source id="L1.txt">')); // ...and the excerpts stay.
-  assert.ok(seen[1].includes('- L1.txt (read_file'));
+  assert.ok(seen[1].includes('<source id="L1.txt">')); // ...and the excerpts stay, for the module's C12.
+  assert.ok(seen[2].includes('- L1.txt (read_file'));
   await rm(root, { recursive: true });
 });
 

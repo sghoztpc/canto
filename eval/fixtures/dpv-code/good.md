@@ -288,3 +288,143 @@ key  a              key  b             ─────  ─────  ──�
 
 ---
 
+## Module summary
+`concat` stacks pieces of the **same** kind of record and aligns the other axis by label: harmonize names, add a source column, `ignore_index=True`, and build a list rather than appending in a loop (3.1). `merge` adds **new** information by matching key values. `how` decides which unmatched keys survive, and key duplication decides the relationship, with many-to-many producing a Cartesian product per key (3.2). Because merges fail silently, every merge gets a checklist: unique lookup keys, matching formats, `validate=`, `indicator=True`, row counts before and after, and a reported match rate (3.3). On the course's own data this checklist exposed a dropped territory (Puerto Rico) and 24,128 phantom transaction rows.
+
+## Practice problems
+
+**P3.1 (recall).** Choose `how` for each: (a) add product descriptions to every transaction; (b) list only employees who have a recorded supervisor; (c) build a complete list of all customers seen in either the 2018 or 2019 file; (d) attach 2019 revenue to the 2018 firm list, keeping only 2018 firms.
+
+**P3.2 (calculation).** Left keys `[a, a, b, c, d]`, right keys `[a, a, b, e]` (each with one value column). Compute the row counts for inner, left, right and outer joins, showing the formula.
+
+**P3.3 (application: concat).** January's export has columns `[Ma_HD, Ngay, Tien]`; February's has `[ma_hd, ngay, tien, voucher]`. Write code that produces one table with columns `[ma_hd, ngay, tien, voucher, Month]`, a clean 0..n−1 index, and NaN vouchers for January.
+
+**P3.4 (debugging).** Explain why this merge returns zero matches, and fix it:
+```python
+# ⚠ contains intentional bugs: this block runs but finds no matches
+orders = pd.DataFrame({"CustomerID": [13313.0, 17850.0], "amount": [120, 80]})
+customers = pd.DataFrame({"CustomerID": ["13313", "17850 "], "segment": ["VIP", "New"]})
+orders["CustomerID"] = orders["CustomerID"].astype(str)
+print(pd.merge(orders, customers, on="CustomerID"))      # empty!
+```
+
+**P3.5 (analysis: real data).** In Lesson 3.3 Example 2, the naive left merge produced 227,550 rows. (a) What would `retail_final.Quantity.sum()` be off by, conceptually? (b) Why is `keep='first'` a weak rule for choosing a description? (c) Propose a better rule.
+
+**P3.6 (application: anti-join).** Given `customers` (id, name) and `orders` (order_id, id), write code to list customers who never ordered, and report how many.
+
+**P3.7 (analysis: case study).** In the US-states case, explain *why* N2's inner join gives no error, and write two sentences for a manager on why the corrected ranking differs.
+
+**P3.8 (open-ended: Project 2).** You have harmonized 2018 and 2019 enterprise files, both with `Masothue` and `TongDoanhThu`. (a) Write the code to match firms observed in both years and compute `RevenueGrowthPct` (respecting rule 6 from M02). (b) Which join type gives "continuing firms"? (c) Explain **survivorship bias** in this context [P2 §13] and one way to report it honestly.
+
+## Full solutions
+
+> [!success]- P3.1 solution
+> (a) **left** (transactions are the "many" side; keep all, even without a description) [N4 I2]. (b) **inner** (only employees with a match). (c) **outer** (union of both years) with `indicator=True` to see who appears in only one year. (d) **left** with the 2018 list on the left.
+
+> [!success]- P3.2 solution
+> Counts: $n_L$: a 2, b 1, c 1, d 1. $n_R$: a 2, b 1, e 1.
+> - **inner** = $\sum_{k\in\{a,b\}} n_L n_R = 2\cdot2 + 1\cdot1 = 5$
+> - **left** = inner + unmatched left (c, d) = 5 + 2 = **7**
+> - **right** = inner + unmatched right (e) = 5 + 1 = **6**
+> - **outer** = inner + c + d + e = **8**
+> ```python
+> L = pd.DataFrame({"k": list("aabcd"), "x": range(5)})
+> R = pd.DataFrame({"k": list("aabe"), "y": range(4)})
+> print({h: len(pd.merge(L, R, on="k", how=h)) for h in ["inner", "left", "right", "outer"]})
+> # {'inner': 5, 'left': 7, 'right': 6, 'outer': 8}
+> ```
+
+> [!success]- P3.3 solution
+> ```python
+> jan = pd.DataFrame({"Ma_HD": ["HD01", "HD02"], "Ngay": ["2024-01-03", "2024-01-09"], "Tien": [150, 90]})
+> feb = pd.DataFrame({"ma_hd": ["HD03"], "ngay": ["2024-02-02"], "tien": [200], "voucher": ["TET24"]})
+> jan = jan.rename(columns=str.lower)                  # harmonize names FIRST
+> both = pd.concat([jan.assign(Month=1), feb.assign(Month=2)], ignore_index=True)
+> print(both)
+> #   ma_hd        ngay  tien  Month voucher
+> # 0  HD01  2024-01-03   150      1     NaN
+> # 1  HD02  2024-01-09    90      1     NaN
+> # 2  HD03  2024-02-02   200      2   TET24
+> both = both[["ma_hd", "ngay", "tien", "voucher", "Month"]]   # requested column order
+> ```
+> Without the `rename`, you'd get six half-empty columns (`Ma_HD` and `ma_hd`, …), because concat matches by **name**.
+
+> [!success]- P3.4 solution
+> Two format mismatches: (1) the float IDs became `'13313.0'` (M02's trailing `.0` problem); (2) `'17850 '` has a trailing space. No key value is equal, so there are no matches and no error.
+> ```python
+> orders = pd.DataFrame({"CustomerID": [13313.0, 17850.0], "amount": [120, 80]})
+> customers = pd.DataFrame({"CustomerID": ["13313", "17850 "], "segment": ["VIP", "New"]})
+> orders["CustomerID"] = orders["CustomerID"].astype(int).astype(str)
+> customers["CustomerID"] = customers["CustomerID"].str.strip()
+> print(pd.merge(orders, customers, on="CustomerID", validate="one_to_one"))   # 2 rows
+> ```
+
+> [!success]- P3.5 solution
+> (a) Every transaction line for a code with $d$ descriptions is counted $d$ times, so `Quantity.sum()` is inflated by $\sum (d-1)\times$ (quantity of those lines). It's not a fixed offset; it's whatever those lines sum to. Revenue would be inflated the same way.
+> (b) `first` depends on **file order**: for `15058A` it could pick the damage note `wet/rusty` instead of the product name.
+> (c) Use the **most frequent** description per code (the mode across all transactions), which picks `BLUE POLKADOT GARDEN PARASOL` and `WRAP CAROUSEL`. That needs `groupby` (M04). Additionally, flag codes whose descriptions look like damage notes (`wet`, `damaged`) for review (M05 string tools).
+
+> [!success]- P3.6 solution
+> ```python
+> customers = pd.DataFrame({"id": [1, 2, 3, 4], "name": ["An", "Binh", "Chi", "Dung"]})
+> orders = pd.DataFrame({"order_id": [10, 11, 12], "id": [1, 1, 3]})
+> m = pd.merge(customers, orders, on="id", how="left", indicator=True)
+> never = m.loc[m["_merge"] == "left_only", ["id", "name"]]
+> print(never, len(never))      # Binh, Dung -> 2
+> ```
+> Alternative without a merge: `customers[~customers['id'].isin(orders['id'])]` (M01's `isin`).
+
+> [!success]- P3.7 solution
+> An inner join is *defined* to drop non-matching keys, so pandas did exactly what it was asked. Missing PR/USA rows aren't an error from its point of view. The check (outer + indicator, or row counts: 2,544 → 2,448) is your job.
+> *Manager version:* "The first ranking left out Puerto Rico because it was missing from a lookup table, not because of its data. Once that was fixed, Puerto Rico ranks second-densest (≈1,059 people per square mile), ahead of New Jersey; the national total was excluded because it isn't a state or territory."
+
+> [!success]- P3.8 model answer
+> ```python
+> y18 = pd.DataFrame({"Masothue": ["0101", "0102", "0103", "0105"], "TongDoanhThu": [100.0, 0.0, 250.0, 80.0]})
+> y19 = pd.DataFrame({"Masothue": ["0101", "0102", "0103", "0104"], "TongDoanhThu": [120.0, 30.0, 200.0, 60.0]})
+> panel = pd.merge(y18, y19, on="Masothue", how="inner", suffixes=("_2018", "_2019"), validate="one_to_one")
+> base_ok = panel["TongDoanhThu_2018"] > 0
+> panel["RevenueGrowthPct"] = np.where(base_ok,
+>     100 * (panel["TongDoanhThu_2019"] - panel["TongDoanhThu_2018"]) / panel["TongDoanhThu_2018"], np.nan)
+> print(panel)                      # 0101 +20%, 0102 NaN (zero base), 0103 -20%
+> who = pd.merge(y18[["Masothue"]], y19[["Masothue"]], how="outer", indicator=True)
+> print(who["_merge"].value_counts().to_dict())   # both 3, left_only 1 (exited), right_only 1 (entered)
+> ```
+> (b) **inner** on `Masothue` (with `validate='one_to_one'` after deduplication in M02) gives continuing firms.
+> (c) **Survivorship bias:** firms that exited before 2019 (here `0105`) are excluded. Exits are often firms that were doing badly, so the median growth of *continuing* firms overstates how the whole 2018 population fared. Honest reporting: state how many 2018 firms are matched (3 of 4 = 75%), how many exited and entered (the outer-join counts), and describe results as "growth among continuing firms" [P2 §13].
+
+## Answer key: Check your understanding
+
+> [!success]- Answers 1–9
+> 1. All three columns. `voucher` is NaN for February rows, and the index repeats unless `ignore_index=True`. With `join='inner'`, only `order_id` and `amount` remain [L2 s14].
+> 2. Each CSV has its own 0..n−1 index, so the stack would repeat labels, and `.loc` would return several rows per label [PDSH ch18].
+> 3. `pd.concat([df1, df2])` (index kept, like `append` did). Add `ignore_index=True` only if you want renumbering.
+> 4. inner 5, left 7, right 6, outer 8 (see P3.2).
+> 5. When the key column has different names in the two tables (e.g. `state/region` vs `abbreviation`) [L2 s18; N2].
+> 6. Anti-join: `merge(customers, orders, how='left', indicator=True)` and keep `_merge == 'left_only'`; or `~customers.id.isin(orders.id)`.
+> 7. 450 left rows matched **several** right rows: the "lookup" side has duplicate keys (many-to-many). `validate='many_to_one'` would have raised `MergeError`.
+> 8. `both` = key found in both tables; `left_only` = only in the left table; `right_only` = only in the right table.
+> 9. A forced match invents an industry for a firm. Industry statistics would then contain firms that don't belong there, and the data problem would be hidden instead of reported [P2 §2].
+
+## Glossary
+
+| Term (Vietnamese) | Meaning | Source |
+|---|---|---|
+| Concatenation (nối/ghép bảng) | stacking pandas objects along an axis | [L2 s14] |
+| `join='outer'/'inner'` (concat) | union / intersection of the other axis | [L2 s14] |
+| `ignore_index` | renumber the concatenation axis 0..n−1 | [L2 s15] |
+| `keys` | label each concatenated piece, creating a MultiIndex | [L2 s15] |
+| `verify_integrity` | raise if the result's index has duplicates | [PDSH ch18] |
+| Harmonization | making column names/definitions consistent across sources | [P2 §5 A2] |
+| Merge / join (kết nối bảng) | combine tables by matching key values | [L2 s18] |
+| Key (khóa) | column(s) whose values identify matching records | [L2 s18] |
+| inner / left / right / outer join | keep keys in both / left / right / either table | [L2 s18; PDA Table 8-1] |
+| Anti-join | left rows with no match in the right table | [L2 s18 Venn; Added context name] |
+| One-to-one / many-to-one / many-to-many | key-duplication patterns determining output size | [L2 s18–19] |
+| Cartesian product | all pairs of matching rows when both sides repeat a key | [PDA §8.2] |
+| `suffixes` | labels added to overlapping non-key columns | [PDSH ch19] |
+| `validate` | assert the expected relationship; raises `MergeError` | [PDA Table 8-2] |
+| `indicator` / `_merge` | column showing whether each row matched | [PDA Table 8-2] |
+| Lookup / master table | one-row-per-key reference table (products, VSIC) | [N4 Part I; P2 §2] |
+| Match rate | share of records that found a key in the lookup | [P2 §9 E1] |
+| Survivorship bias | distortion from analysing only units that "survived" to be observed again | [P2 §13] |

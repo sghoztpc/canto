@@ -14,7 +14,7 @@ const standard = await loadStandard('course');
 // ---------------------------------------------------------------- a small course that meets every structure check
 
 const PARTS = ['Learning objectives', 'Why this matters', 'Core explanation', 'Worked examples', 'Visual aid', 'Common misconceptions', 'Check your understanding', 'Key takeaways', 'Sources'];
-const lesson = (n) => `## Lesson ${n}: Topic ${n}\n${PARTS.map((p, i) => `### ${i + 1}. ${p}\n${i === 8 ? '- [L1 s5] the slide' : 'text'}\n`).join('')}`;
+const lesson = (n) => `## Lesson ${n}: Topic ${n}\n${PARTS.map((p, i) => `### ${i + 1}. ${p}\n${i === 8 ? '- [L1 s5] the slide [L1 s5: "merge keeps only matching keys"] [L1 s6: "concat stacks frames along an axis"]' : 'text'}\n`).join('')}`;
 const module_ = (n) => `> [!abstract] Module ${n} at a glance\n> lessons, sources\n\n${lesson(`${n}.1`)}\n${lesson(`${n}.2`)}`;
 const MAP = `---
 course: Demo
@@ -34,6 +34,12 @@ tags: [demo]
 ## Sources
 ## Conventions
 ## Known source problems
+## Units
+| Unit | Module | Note |
+|---|---|---|
+| L0 intro | M00 | |
+| L1 | [[M01 - One]] | |
+| L2 | - | not readable |
 `;
 const FILES = {
   '00 - Course Map.md': MAP,
@@ -51,32 +57,35 @@ async function course(overrides = {}, sub = '') {
   for (const [name, text] of Object.entries({ ...FILES, ...overrides })) if (text !== null) await writeFile(path.join(dir, name), text);
   return { root, dir };
 }
+// The text the job read, for the quote check (C24).
+const SRC = [{ id: 'L1', text: 'Slide 5: A merge keeps only matching keys. Slide 6: concat stacks frames along an axis.' }];
+const sc = (dir) => structureChecks(standard, dir, { sources: SRC });
 const byId = (results) => Object.fromEntries(results.map((r) => [r.id, r]));
 
 test('a complete course passes every structure check', async () => {
   const { root, dir } = await course();
-  const r = await structureChecks(standard, dir);
-  assert.deepEqual(r.map((x) => x.id), ['C01', 'C02', 'C04', 'C05', 'C06', 'C07', 'C08', 'C09', 'C10', 'C11', 'C23']);
+  const r = await sc(dir);
+  assert.deepEqual(r.map((x) => x.id), ['C01', 'C02', 'C04', 'C05', 'C06', 'C07', 'C08', 'C09', 'C10', 'C11', 'C23', 'C24', 'C25']);
   assert.deepEqual(r.filter((x) => x.status !== 'pass'), []);
   await rm(root, { recursive: true });
 });
 
 test('the course may sit in a subfolder of the output folder', async () => {
   const { root, dir } = await course({}, 'Marketing');
-  assert.ok((await structureChecks(standard, dir)).every((x) => x.status === 'pass'));
-  assert.ok((await structureChecks(standard, root)).some((x) => x.status === 'fail')); // Not in the folder above.
+  assert.ok((await sc(dir)).every((x) => x.status === 'pass'));
+  assert.ok((await sc(root)).some((x) => x.status === 'fail')); // Not in the folder above.
   await rm(root, { recursive: true });
 });
 
 test('a missing course folder fails every structure check', async () => {
   const r = await structureChecks(standard, path.join(os.tmpdir(), 'canto-no-such-folder-xyz'));
-  assert.equal(r.length, 11);
+  assert.equal(r.length, 13);
   assert.ok(r.every((x) => x.status === 'fail' && /does not exist/.test(x.gap)));
 });
 
 test('an empty folder fails them with a gap and a fix each', async () => {
   const { root, dir } = await course(Object.fromEntries(Object.keys(FILES).map((k) => [k, null])));
-  const r = await structureChecks(standard, dir);
+  const r = await sc(dir);
   assert.ok(r.every((x) => x.status === 'fail' && x.gap && x.fix));
   await rm(root, { recursive: true });
 });
@@ -94,24 +103,28 @@ test('each structure check fails for its own reason', async () => {
     ['C08', { 'Final Assessment.md': '# Final\nno folded answers' }, /folded/],
     ['C09', { 'Course Wrap-up.md': '# Wrap-up' }, /concept map/],
     ['C10', { 'Cheat Sheet.md': '[[Nowhere Note]]' }, /Nowhere Note/],
-    ['C11', { 'M01 - One.md': module_(1).replaceAll('- [L1 s5] the slide', '- the slide') }, /M01/],
+    ['C11', { 'M01 - One.md': module_(1).replace(/^- \[L1 s5\] the slide.*$/gm, '- the slide') }, /M01/],
     ['C23', { '00 - Course Map.md': MAP.replace('lecturer: Dr X\n', '') }, /lecturer/],
+    ['C24', { 'M01 - One.md': module_(1).replaceAll('matching keys', 'all keys, always') }, /not in any source/],
+    ['C24', { 'M01 - One.md': module_(1).replaceAll(' [L1 s6: "concat stacks frames along an axis"]', '') }, /at least 4 are needed/],
+    ['C25', { '00 - Course Map.md': MAP.replace('| L1 | [[M01 - One]] | |', '| L1 | M07 | |') }, /M07, which does not exist/],
+    ['C25', { '00 - Course Map.md': MAP.replace('## Units', '## Other') }, /no "## Units" table/],
   ];
   for (const [id, change, gap] of cases) {
     const { root, dir } = await course(change);
-    const r = byId(await structureChecks(standard, dir));
+    const r = byId(await sc(dir));
     assert.equal(r[id].status, 'fail', `${id} ${JSON.stringify(Object.keys(change))}`);
     assert.match(r[id].gap, gap, id);
     assert.ok(r[id].fix, `${id} has a fix`);
     // The others are not broken by that one change (some share files or links, so skip those).
-    if (!['C05', 'C11', 'C04', 'C02', 'C06', 'C07'].includes(id)) for (const other of Object.values(r)) if (other.id !== id) assert.equal(other.status, 'pass', `${other.id} after breaking ${id}`);
+    if (!['C05', 'C11', 'C04', 'C02', 'C06', 'C07', 'C24', 'C25'].includes(id)) for (const other of Object.values(r)) if (other.id !== id) assert.equal(other.status, 'pass', `${other.id} after breaking ${id}`);
     await rm(root, { recursive: true });
   }
 });
 
 test('the formula cheat sheet is optional, and links inside code or maths are not links', async () => {
   const { root, dir } = await course({ 'Cheat Sheet.md': '# Cheat\n`[[not a link]]`\n```\n[[also not]]\n```\nmatrix [[30, 20]]\n[[M01 - One]]' });
-  const r = byId(await structureChecks(standard, dir));
+  const r = byId(await sc(dir));
   assert.equal(r.C07.status, 'pass');
   assert.equal(r.C10.status, 'pass');
   await rm(root, { recursive: true });

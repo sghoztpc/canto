@@ -45,15 +45,15 @@ test('a broken standard is refused with a clear reason', () => {
   assert.throws(() => parseStandard('### C01 · structure · A\n- Why: only why'), /no "- Pass:" line/);
 });
 
-test('the approved course standard parses: 23 checks, and every structure check is accounted for', async () => {
+test('the approved course standard parses: 25 checks, and every structure check is accounted for', async () => {
   const s = await loadStandard('course');
   assert.equal(s.name, 'course');
-  assert.equal(s.checks.length, 23);
-  assert.deepEqual(s.checks.map((c) => c.id), Array.from({ length: 23 }, (_, i) => `C${String(i + 1).padStart(2, '0')}`));
+  assert.equal(s.checks.length, 25);
+  assert.deepEqual(s.checks.map((c) => c.id), Array.from({ length: 25 }, (_, i) => `C${String(i + 1).padStart(2, '0')}`));
   assert.ok(s.checks.every((c) => c.pass.length > 10));
   assert.ok(checksOfKind(s, 'judged').length >= 10);
-  // Code runs C01, C02, C04-C11 and C23. C22 has no code, so the reviewer judges it.
-  assert.deepEqual(STRUCTURE_IDS.sort(), ['C01', 'C02', 'C04', 'C05', 'C06', 'C07', 'C08', 'C09', 'C10', 'C11', 'C23']);
+  // Code runs C01, C02, C04-C11, C23, C24 and C25. C22 has no code, so the reviewer judges it.
+  assert.deepEqual(STRUCTURE_IDS.sort(), ['C01', 'C02', 'C04', 'C05', 'C06', 'C07', 'C08', 'C09', 'C10', 'C11', 'C23', 'C24', 'C25']);
   assert.deepEqual(unimplementedStructure(s), ['C22']);
 });
 

@@ -19,10 +19,14 @@ const MODULE_CHECKS = ['C04', 'C05', 'C11']; // The structure checks that a sing
 const { subjects } = JSON.parse(await readFile(path.join(here, 'subjects.json'), 'utf8'));
 const standard = await loadStandard('course');
 
-async function judge(text, name) {
+// The fixture is an excerpt of a real module, so the reviewer is told which lessons it holds. (The overview box
+// still names the module's other lessons.) This describes the material; it does not hint at any verdict.
+const scopeNote = (lessons) => `This module is an excerpt made for a test: it holds only Lessons ${lessons.join(' and ')}, plus the module's closing sections (answers, glossary). Judge only those lessons. Lessons that the overview names but that are not in the file are out of scope: do not fail a check because they are missing. No source files are given, so judge the checks from the module itself.`;
+
+async function judge(text, name, lessons) {
   const res = await fetch(`${BASE}/api/eval/review`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ files: [{ path: name, text }], checks: FLAW_IDS }),
+    body: JSON.stringify({ files: [{ path: name, text }], checks: FLAW_IDS, inventory: scopeNote(lessons) }),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || !body.ok) throw new Error(body.error || `HTTP ${res.status}`);
@@ -45,10 +49,10 @@ async function runSubject(s) {
     const name = `M01 - ${s.id}.md`;
     const t0 = Date.now();
     try {
-      const j = await judge(v.text, name);
+      const j = await judge(v.text, name, s.lessons);
       rows.push({
         subject: s.id, heldOut: !!s.heldOut, variant, expect: v.expect, seconds: Math.round((Date.now() - t0) / 1000),
-        reviewer: j.reviewer ? `${j.reviewer.provider}:${j.reviewer.model}` : '', second: j.second ? `${j.second.provider}:${j.second.model}` : '',
+        reviewer: j.reviewer ? `${j.reviewer.provider}:${j.reviewer.model}` : '', second: j.second ? `${j.second.provider}:${j.second.model}` : (j.noSecond ?? ''),
         tokens: ['input', 'cacheRead', 'output'].reduce((n, k) => n + (Number(j.usage?.[k]) || 0), 0),
         checks: j.checks.map((c) => ({ id: c.id, status: c.status, gap: c.gap })),
         structure: (await structure(v.text, name)).map((c) => ({ id: c.id, status: c.status, gap: c.gap })),

@@ -88,10 +88,18 @@ const goodCourse = {
 };
 const standard = await loadStandard('course');
 const judgedIds = standard.checks.filter((c) => c.kind === 'judged' || c.id === 'C22').map((c) => c.id);
+// A reply may be a function of the message: the review now asks course-wide checks in one call and the
+// module checks once per module, so a stand-in answers exactly the ids it is asked.
+const askedIds = (text) => [...String(text).matchAll(/^- (C\d+) · /gm)].map((m) => m[1]);
 const fakeProvider = (replies, seen = []) => ({
-  async *stream({ messages, model, onUsage }) { seen.push({ model, text: messages[0].text }); onUsage?.({ calls: 1, input: 10, output: 5 }); yield replies.shift(); },
+  async *stream({ messages, model, onUsage }) {
+    seen.push({ model, text: messages[0].text });
+    onUsage?.({ calls: 1, input: 10, output: 5 });
+    const r = replies.shift();
+    yield typeof r === 'function' ? r(messages[0].text) : r;
+  },
 });
-const allPass = JSON.stringify({ checks: judgedIds.map((id) => ({ id, status: 'pass' })) });
+const allPass = (text) => JSON.stringify({ checks: askedIds(text).map((id) => ({ id, status: 'pass' })) });
 
 test('each output is reviewed against its standard and its results are prefixed', async () => {
   const root = await tmp();
@@ -100,7 +108,7 @@ test('each output is reviewed against its standard and its results are prefixed'
   const seen = [];
   const out = await reviewOutputs({
     root, outputs: [{ path: 'Marketing', standard: 'course' }, { path: 'DPV', standard: 'course' }],
-    loadStandard: (n) => loadStandard(n), provider: fakeProvider([allPass, allPass], seen), model: 'opus',
+    loadStandard: (n) => loadStandard(n), provider: fakeProvider(Array(6).fill(allPass), seen), model: 'opus',
     sources: [{ id: 'L1', tool: 'read_file', text: 'slide text '.repeat(40) }],
   });
   assert.deepEqual(out.failures, []);
@@ -108,11 +116,16 @@ test('each output is reviewed against its standard and its results are prefixed'
   assert.equal(by['Marketing/C08'], 'pass');
   assert.equal(by['DPV/C08'], 'fail');
   assert.equal(by['DPV/C03'], 'pass');
-  assert.equal(out.results.length, 2 * (11 + judgedIds.length));
-  assert.equal(seen.length, 2);
+  assert.equal(by['DPV/C16'], 'pass');
+  const structureCount = standard.checks.filter((c) => c.kind === 'structure' && c.id !== 'C22').length;
+  assert.equal(out.results.length, 2 * (structureCount + judgedIds.length));
+  // Per output: one course-wide call, then one call per module (M00, M01), each with the course map.
+  assert.equal(seen.length, 6);
   assert.ok(seen[0].text.includes('M01 - B.md') && seen[0].text.includes('- L1 (read_file'));
+  assert.ok(!askedIds(seen[0].text).includes('C16') && askedIds(seen[1].text).includes('C16'));
+  assert.ok(seen[1].text.includes('00 - Course Map.md') && seen[1].text.includes('M00 - A.md') && !seen[1].text.includes('M01 - B.md'));
   assert.deepEqual(out.filesByOutput.Marketing.sort(), Object.keys(goodCourse).sort());
-  assert.equal(out.usage.calls, 2);
+  assert.equal(out.usage.calls, 6);
   await rm(root, { recursive: true });
 });
 
@@ -120,7 +133,7 @@ test('a reviewer that fails gives a failure for that output, never a pass', asyn
   const root = await tmp();
   await put(path.join(root, 'A'), goodCourse);
   await put(path.join(root, 'B'), goodCourse);
-  const out = await reviewOutputs({ root, outputs: [{ path: 'A' }, { path: 'B' }], loadStandard: (n) => loadStandard(n), provider: fakeProvider([allPass, 'no', 'no']), model: 'm' });
+  const out = await reviewOutputs({ root, outputs: [{ path: 'A' }, { path: 'B' }], loadStandard: (n) => loadStandard(n), provider: fakeProvider([allPass, allPass, allPass, 'no', 'no']), model: 'm' });
   assert.equal(out.failures.length, 1);
   assert.equal(out.failures[0].output, 'B');
   assert.ok(!out.results.some((r) => r.id.startsWith('B/C03')));

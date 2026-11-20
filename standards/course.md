@@ -1,8 +1,9 @@
 ---
 standard: course
-version: 1
+version: 2
 built_from: the user's "Data Preparation and Visualization" course in Năm 3 (00 - Course Map, M00–M18, Master Glossary, Cheat Sheet, Formula Cheat Sheet, Final Assessment, Course Wrap-up)
 approved: yes (2026-11-19, by the user: "continue until all the phase is done")
+changed: 2026-11-21, version 2: C24 quoted citations and C25 units table (checked by code); C21 asks for the main terms, in the lesson or the module glossary; C16's length guide is 1,000 words (the user's own courses do both)
 ---
 
 # Standard: a course built from source materials
@@ -58,7 +59,7 @@ Words used below:
 - Pass: every lesson's `Key takeaways` and `Sources` sections cite source IDs in square brackets, at slide/page/section level where the source has them (e.g. `[L1 s5]`, `[PDA §5.2]`, `[PDSH ch13]`). Every source ID used is defined in the course map.
 
 ### C12 · judged · Claims match the sources
-- Pass: a sample of cited claims (at least 3 per module) says what the cited slide/page says. Content not in the sources is marked `[Added context]`.
+- Pass: a sample of cited claims (at least 3 per module) says what the cited slide/page says. Content not in the sources is marked `[Added context]`. (Code checks the quoted words themselves: C24.)
 - Why: a course that looks right but cites the wrong slide, or invents content, is worse than a short one.
 
 ### C13 · judged · Every readable source used
@@ -73,7 +74,7 @@ Words used below:
 ## Teaching quality
 
 ### C16 · judged · Depth
-- Pass: each lesson's core explanation teaches the idea, not just lists it: definitions, how it works, and when to use it. As a guide, a lesson is at least ~1,500 words, and a module covers everything its source unit covers.
+- Pass: each lesson's core explanation teaches the idea, not just lists it: definitions, how it works, and when to use it. As a guide, a lesson is about 1,000 words or more (the user's own lessons run 1,000–1,500), and a module covers everything its source unit covers. Judge the teaching, not the word count: a shorter lesson that fully explains its ideas passes.
 - Why: the reference course averages ~45 KB per module; summaries of 6–8 KB fail this check.
 
 ### C17 · judged · Worked examples
@@ -91,13 +92,21 @@ Words used below:
 ## Style
 
 ### C21 · judged · Language
-- Pass: written in plain English for a Vietnamese Year 3 student; Vietnamese key terms in brackets at first use (e.g. *index (chỉ mục)*); Vietnamese course names and quotes kept in Vietnamese.
+- Pass: written in plain English for a Vietnamese Year 3 student; the Vietnamese for each lesson's main key terms (at least 3 per lesson) is given, either in brackets at first use (e.g. *index (chỉ mục)*) or in the module's glossary section; not necessarily for every technical word; Vietnamese course names and quotes kept in Vietnamese.
 
 ### C22 · structure · Conventions used
 - Pass: the conventions declared in the course map are used consistently: `[Added context]`, `⚠ Source problem`, (for code subjects) `⚠ Version note`, and folded answers.
 
 ### C23 · structure · Frontmatter
 - Pass: the course map has frontmatter with `course`, `lecturer`, `total_time`, `built`, `status`, `tags`.
+
+### C24 · structure · Quoted citations
+- Pass: every lesson has at least 2 citations that carry a short quote copied word for word from the source, written `[L3 s5: "the exact words on slide 5"]`, and code finds at least 90% of a module's quotes in the text the job read (case, accents, punctuation and small OCR slips are ignored).
+- Why: a model judge catches few wrong citations; a quote that is in no source is caught for certain, by code, at no cost.
+
+### C25 · structure · Units table (outline first)
+- Pass: the course map has a `## Units` table (`| Unit | Module | Note |`) with one row for every unit in the sources and the module that covers it, or "-" with the reason none does; every module it names exists, and every module except M00 is named. Canto refuses to write a module before this table exists.
+- Why: the first Năm 3 test made 5 notes for 15 lessons; an outline checked by code catches that before any writing.
 
 ## Scoring
 - The job is done when every check is `pass`, or `blocked` with the user's answer recorded.
