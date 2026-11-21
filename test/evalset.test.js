@@ -138,3 +138,26 @@ test('removeJob removes the cost record too', async () => {
     assert.deepEqual(await readdir(dir), []);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('scoreRepeats: pass^k on good modules, pass@k on flaws, and how often the judge flips', async () => {
+  const { scoreRepeats, againstBaseline } = await import('../eval/flaws.js');
+  const row = (variant, repeat, checks, expect = [], extra = {}) => ({ subject: 'a', heldOut: false, variant, repeat, expect, checks: checks.map(([id, status]) => ({ id, status })), ...extra });
+  const rows = [
+    // good: C16 passes 3 of 3, C17 passes 2 of 3 (a flip)
+    row('good', 0, [['C16', 'pass'], ['C17', 'pass']]), row('good', 1, [['C16', 'pass'], ['C17', 'fail']]), row('good', 2, [['C16', 'pass'], ['C17', 'pass']]),
+    // flawed: C16 caught only in repeat 2; C17 caught every time; uncertain is a miss
+    row('flawed', 0, [['C16', 'pass'], ['C17', 'fail']], ['C16', 'C17']), row('flawed', 1, [['C16', 'uncertain'], ['C17', 'fail']], ['C16', 'C17']), row('flawed', 2, [['C16', 'fail'], ['C17', 'fail']], ['C16', 'C17']),
+    // held out
+    row('good', 0, [['C16', 'pass']], [], { subject: 'b', heldOut: true }),
+  ];
+  const s = scoreRepeats(rows);
+  assert.equal(s.k, 3);
+  assert.equal(s.open.passK, 50); // C16 stable, C17 not
+  assert.equal(s.open.caughtAtK, 100); // both caught at least once
+  assert.equal(s.open.caughtAt1, 50); // only C17 on the first repeat
+  assert.equal(s.open.flip, 50); // 2 of 4 pairs flipped: good C17 and flawed C16 (good C16 and flawed C17 never change)
+  assert.equal(s.heldOut.passK, 100);
+  assert.deepEqual(againstBaseline({ open: { caught: 60, falseFail: 40 }, heldOut: { caught: 90, falseFail: 10 } }, { scores: { open: { caught: 100, falseFail: 25 }, heldOut: { caught: 90, falseFail: 10 } } }),
+    ['open flaws caught: 60% now, 100% at the baseline', 'open good checks wrongly failed: 40% now, 25% at the baseline']);
+  assert.deepEqual(againstBaseline({ open: { caught: 100 } }, null), []);
+});

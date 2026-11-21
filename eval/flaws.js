@@ -96,3 +96,56 @@ export function score(rows) {
   };
   return { open: part((r) => !r.heldOut), heldOut: part((r) => r.heldOut), all: part(() => true) };
 }
+
+// ---------------------------------------------------------------- repeated runs (pass@k and pass^k)
+// The same module judged k times. rows: as in score(), plus `repeat` (0..k-1). Per (module, check) pair:
+//   good modules   pass^k: the check passed in EVERY repeat (a good module must not be failed by luck)
+//   flawed modules pass@k: the planted flaw was failed in AT LEAST ONE repeat
+//   flip           the repeats did not all say the same (the judge is inconsistent on that pair)
+// Errors and "uncertain" are not passes and not fails: an uncertain on a flawed module is a miss for that repeat.
+export function scoreRepeats(rows) {
+  const pairs = new Map(); // "subject|variant|check" -> {heldOut, variant, statuses: []}
+  for (const r of rows) {
+    const ids = r.variant === 'good' ? r.checks.map((c) => c.id) : r.expect;
+    const status = new Map(r.checks.map((c) => [c.id, c.status]));
+    for (const id of ids) {
+      const key = `${r.subject}|${r.variant}|${id}`;
+      if (!pairs.has(key)) pairs.set(key, { heldOut: !!r.heldOut, variant: r.variant, statuses: [] });
+      pairs.get(key).statuses.push(status.get(id) ?? 'missing');
+    }
+  }
+  const part = (keep) => {
+    let good = 0; let goodStable = 0; let flaws = 0; let caughtAny = 0; let caughtFirst = 0; let all = 0; let flips = 0;
+    for (const p of pairs.values()) {
+      if (!keep(p)) continue;
+      all++;
+      if (new Set(p.statuses).size > 1) flips++;
+      if (p.variant === 'good') { good++; if (p.statuses.every((s) => s === 'pass')) goodStable++; } else {
+        flaws++;
+        if (p.statuses.includes('fail')) caughtAny++;
+        if (p.statuses[0] === 'fail') caughtFirst++;
+      }
+    }
+    const pct = (a, b) => (b ? Math.round((100 * a) / b) : null);
+    return { passK: pct(goodStable, good), caughtAtK: pct(caughtAny, flaws), caughtAt1: pct(caughtFirst, flaws), flip: pct(flips, all), pairs: all };
+  };
+  const k = rows.reduce((n, r) => Math.max(n, (r.repeat ?? 0) + 1), 1);
+  return { k, open: part((p) => !p.heldOut), heldOut: part((p) => p.heldOut), all: part(() => true) };
+}
+
+// The change from the saved baseline: a list of lines for the numbers that got worse (higher is better except flip
+// and falseFail). Returns [] when nothing got worse or there is no baseline.
+export function againstBaseline(now, base) {
+  if (!base?.scores) return [];
+  const lines = [];
+  const check = (label, a, b, higherIsBetter, slack = 3) => {
+    if (a === null || a === undefined || b === null || b === undefined) return;
+    const worse = higherIsBetter ? a < b - slack : a > b + slack;
+    if (worse) lines.push(`${label}: ${a}% now, ${b}% at the baseline`);
+  };
+  for (const part of ['open', 'heldOut']) {
+    check(`${part} flaws caught`, now[part]?.caught, base.scores[part]?.caught, true);
+    check(`${part} good checks wrongly failed`, now[part]?.falseFail, base.scores[part]?.falseFail, false);
+  }
+  return lines;
+}
