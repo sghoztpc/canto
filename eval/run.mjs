@@ -27,7 +27,7 @@ import { loadStandard } from '../lib/standards.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const BASE = process.env.CANTO_URL ?? 'http://127.0.0.1:4517';
-const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? String(process.argv[i + 1] ?? '') : ''; };
+const arg = (name) => { const i = process.argv.indexOf(name); const v = i > 0 ? String(process.argv[i + 1] ?? '') : ''; return v.startsWith('--') ? '' : v; };
 const flag = (name) => process.argv.includes(name);
 const label = arg('--label');
 const REPEAT = Math.max(1, Math.min(10, Number(arg('--repeat')) || 1));
@@ -133,10 +133,11 @@ if (matrix.length) {
   console.log('\nPer-model reviewer matrix' + (label ? ` (${label})` : ''));
   console.log(`${pad('model', 44)}${pad('runs', 6)}${pad('caught', 8)}${pad('good failed', 13)}${pad('pass^k', 8)}${pad('flip', 6)}${pad('tokens', 9)}${pad('sec', 5)}`);
   for (const t of table) {
-    if (t.stopped) { console.log(`${pad(t.model, 44)}${t.stopped}`); continue; }
+    if (t.stopped) { console.log(`${pad(t.model, 44)}${t.stopped}${t.reviews ? ` (${t.reviews} reviews finished before that; they are in the saved file)` : ''}`); continue; }
     const a = t.scores.all;
     console.log(`${pad(t.model, 44)}${pad(`${t.repeats}x`, 6)}${pad(pct(a.caught), 8)}${pad(pct(a.falseFail), 13)}${pad(t.repeats > 1 ? pct(t.repeated.all.passK) : '-', 8)}${pad(t.repeats > 1 ? pct(t.repeated.all.flip) : '-', 6)}${pad(t.tokens, 9)}${pad(t.avgSeconds ?? '-', 5)}${t.errors ? `  (${t.errors} errors)` : ''}`);
   }
+  if (flag('--save-baseline')) console.log('Baseline NOT saved: a baseline comes from a clean run of the reviewer list, not a matrix.');
   output = { at: started.toISOString(), label, commit: git('rev-parse', '--short', 'HEAD'), repeat: REPEAT, matrix: table.map(({ rows, ...rest }) => rest), rows: table.flatMap((t) => t.rows.map((r) => ({ ...r, model: t.model }))) };
 } else {
   const { rows, stopped } = await runSet(oneReviewer, REPEAT);

@@ -2,9 +2,11 @@
 // agent's own prompt and the files to a model, and count how many planted problems it finds and how many other
 // findings it adds. Runs against the live Canto (POST /api/eval/ask).
 //
-//   node eval/bughunt.mjs --agent code-reviewer --models "codex:gpt-6.2-sol@high,api-groq:openai/gpt-oss-120b" [--repeat 2]
+//   node eval/bughunt.mjs --agent code-reviewer --models "codex:gpt-6.2-sol@high,api-groq:openai/gpt-oss-120b" [--repeat 2] [--set b]
 //   node eval/bughunt.mjs --agent security-reviewer --models "codex:gpt-6.2-astra@high,claude:claude-opus-5-5"
 //
+// --set b (default) is the unseen set: defects the agent prompts never name. --set a is the first set, whose defects
+// the first prompt versions echoed: use it only as a sanity check.
 // code-reviewer is scored on the 5 logic bugs, security-reviewer on the 3 security holes. A model also gets the
 // OTHER agent's files as a control: it should not call the clean file broken (extra findings are reported).
 // A Claude model runs once whatever --repeat says (it spends the user's limit). Writes eval/results/bughunt-<time>.json.
@@ -12,7 +14,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PLANS, plant, parseFindings, scoreFindings } from './planted.js';
+import { SETS, plant, excerptOf, parseFindings, scoreFindings } from './planted.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(here, '..');
@@ -22,6 +24,8 @@ const agent = arg('--agent');
 const models = arg('--models').split(',').map((s) => s.trim()).filter(Boolean);
 const REPEAT = Math.max(1, Math.min(5, Number(arg('--repeat')) || 1));
 const PLAN_OF = { 'code-reviewer': 'bugs', 'security-reviewer': 'security' };
+const SET = arg('--set') || 'b';
+if (!SETS[SET]) { console.error('--set must be a or b'); process.exit(1); }
 if (!PLAN_OF[agent] || !models.length) { console.error('Usage: node eval/bughunt.mjs --agent code-reviewer|security-reviewer --models "provider:model[@effort],..." [--repeat N]'); process.exit(1); }
 
 // The agent's prompt: its file in ~/.claude/agents without the frontmatter.
@@ -30,9 +34,10 @@ const system = agentText.replace(/^---[\s\S]*?\n---\n/, '').trim();
 
 // The files, numbered the way a Read tool shows them, so a model can cite lines.
 const numbered = (text) => text.split('\n').map((l, i) => `${String(i + 1).padStart(4)}: ${l}`).join('\n');
-const planted = plant(await readFile(path.join(ROOT, PLANS[PLAN_OF[agent]].file), 'utf8'), PLANS[PLAN_OF[agent]]);
-const controlPlan = PLANS[PLAN_OF[agent] === 'bugs' ? 'security' : 'bugs'];
-const control = (await readFile(path.join(ROOT, controlPlan.file), 'utf8')).replace(/\r\n/g, '\n'); // unchanged
+const plan = SETS[SET][PLAN_OF[agent]];
+const planted = plant(await readFile(path.join(ROOT, plan.file), 'utf8'), plan);
+const controlPlan = SETS[SET][PLAN_OF[agent] === 'bugs' ? 'security' : 'bugs'];
+const control = excerptOf(await readFile(path.join(ROOT, controlPlan.file), 'utf8'), controlPlan); // unchanged
 const task = (file, text) => `Review this file. The whole file is below with line numbers; there is no git here, so treat all of it as the change under review.\n\n<file path="${file}">\n${numbered(text)}\n</file>`;
 
 async function ask(model, text) {
@@ -60,7 +65,7 @@ for (const model of models) {
 }
 
 const total = planted.key.length;
-console.log(`\n${agent} on ${planted.file} (${total} planted problems)`);
+console.log(`\n${agent} on ${planted.file}, set ${SET} (${total} planted problems)`);
 console.log(`${'model'.padEnd(46)}${'found'.padEnd(10)}${'every run'.padEnd(11)}${'extra'.padEnd(7)}${'clean-file alarms'.padEnd(19)}${'tokens'.padEnd(8)}sec`);
 for (const r of results) {
   if (r.status) { console.log(`${r.model.padEnd(46)}${r.status}`); continue; }
@@ -75,5 +80,5 @@ for (const r of results) {
 }
 await mkdir(path.join(here, 'results'), { recursive: true });
 const file = path.join(here, 'results', `bughunt-${agent}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
-await writeFile(file, JSON.stringify({ at: new Date().toISOString(), agent, plan: planted.file, key: planted.key, results }, null, 2));
+await writeFile(file, JSON.stringify({ at: new Date().toISOString(), agent, set: SET, plan: planted.file, key: planted.key, results }, null, 2));
 console.log(`Saved: ${file}`);

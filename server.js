@@ -2323,7 +2323,7 @@ async function route(req, res) {
       const at = base.indexOf(':');
       const pid = at > 0 ? base.slice(0, at) : '';
       const model = base.slice(at + 1);
-      if (!providers[pid] || !model) return sendJson(res, 400, { error: `Unknown reviewer "${body.reviewer}".` });
+      if (!Object.hasOwn(providers, pid) || !model) return sendJson(res, 400, { error: `Unknown reviewer "${body.reviewer}".` });
       const status = await providers[pid].available().catch((err) => ({ available: false, reason: err.message }));
       if (!status.available) return sendJson(res, 503, { ok: false, unavailable: true, error: status.reason || 'not available' });
       if (Array.isArray(status.models) && !status.models.includes(model)) return sendJson(res, 503, { ok: false, unavailable: true, error: 'that model is not offered now' });
@@ -2346,7 +2346,7 @@ async function route(req, res) {
     const at = base.indexOf(':');
     const pid = at > 0 ? base.slice(0, at) : '';
     const model = base.slice(at + 1);
-    if (!providers[pid] || !model) return sendJson(res, 400, { error: `Unknown model "${body.model}".` });
+    if (!Object.hasOwn(providers, pid) || !model) return sendJson(res, 400, { error: `Unknown model "${body.model}".` });
     const status = await providers[pid].available().catch((err) => ({ available: false, reason: err.message }));
     if (!status.available) return sendJson(res, 503, { ok: false, unavailable: true, error: status.reason || 'not available' });
     if (Array.isArray(status.models) && !status.models.includes(model)) return sendJson(res, 503, { ok: false, unavailable: true, error: 'that model is not offered now' });

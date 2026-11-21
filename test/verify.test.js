@@ -52,3 +52,25 @@ test('parseCoverage returns empty result on garbage', () => {
   const r = parseCoverage('nothing here');
   assert.deepEqual(r, { files: {}, all: null });
 });
+
+test('secret scanner: more key shapes, none of them printed, and ordinary words are not keys', async () => {
+  const { scanSecrets } = await import('../scripts/verify.mjs');
+  const fake = {
+    aws: 'const k = "AKIA' + 'ABCDEFGHIJKLMNOP";',
+    slack: 'token: xoxb-' + '1234567890-abcdefghij',
+    pat: 'github_pat_' + 'A1b2C3d4E5f6G7h8I9j0K1l2',
+    pem: '-----BEGIN ' + 'RSA PRIVATE KEY-----',
+    nv: 'key = "nvapi-' + 'abcdefghijklmnopqrstuvwx"',
+    bearer: 'headers: { authorization: "Bearer ' + 'abcdefghijklmnopqrstuvwxyz012345" }',
+    assign: "const apiKey = 'abcdefghijklmnop';",
+    envline: "API_KEY = 'abcdefghijklmnopqrst'",
+  };
+  for (const [name, line] of Object.entries(fake)) {
+    const hits = scanSecrets(line);
+    assert.equal(hits.length > 0, true, `${name} should be found`);
+    assert.equal(JSON.stringify(hits).includes('abcdefghij'), false, `${name}: the match is not in the result`);
+  }
+  // Words that contain "sk-" are not keys.
+  assert.deepEqual(scanSecrets('a risk-assessment-management-plan and task-specific-reviewer-instructions'), []);
+  assert.deepEqual(scanSecrets('const apiKey = process.env.OPENAI_API_KEY;'), []);
+});

@@ -7,7 +7,16 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 export const SECRET_PATTERNS = [
-  { name: 'sk- key', re: /sk-[A-Za-z0-9_-]{20,}/ },
+  { name: 'sk- key', re: /\bsk-[A-Za-z0-9_-]{20,}/ },
+  { name: 'AWS access key', re: /\bAKIA[0-9A-Z]{16}\b/ },
+  { name: 'Slack token', re: /\bxox[abprs]-[A-Za-z0-9-]{10,}/ },
+  { name: 'GitHub fine-grained token', re: /\bgithub_pat_[A-Za-z0-9_]{20,}/ },
+  { name: 'GitHub gho_ token', re: /\bgho_[A-Za-z0-9]{30,}/ },
+  { name: 'NVIDIA nvapi- key', re: /\bnvapi-[A-Za-z0-9_-]{20,}/ },
+  { name: 'xAI key', re: /\bxai-[A-Za-z0-9]{20,}/ },
+  { name: 'private key block', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
+  { name: 'Bearer token', re: /\bBearer\s+[A-Za-z0-9._~+\/-]{24,}/ },
+  { name: 'secret assignment', re: /\b(api[_-]?key|secret|token|password)\b\s*[:=]\s*['"][^'"\s]{12,}['"]/i },
   { name: 'gsk_ key', re: /gsk_[A-Za-z0-9]{20,}/ },
   { name: 'csk- key', re: /csk-[A-Za-z0-9]{20,}/ },
   { name: 'Google AIza key', re: /AIza[0-9A-Za-z_-]{30,}/ },
@@ -127,7 +136,8 @@ function isBinary(buf) {
 }
 
 function checkSecrets() {
-  const r = run('git', ['ls-files']);
+  // Tracked and new (untracked, not ignored) files: a key in a file nobody has added yet is still a key.
+  const r = run('git', ['ls-files', '--cached', '--others', '--exclude-standard']);
   if (r.status !== 0) return { error: 'git ls-files failed', hits: [] };
   const hits = [];
   for (const f of r.stdout.split(/\r?\n/).filter(Boolean)) {
@@ -145,11 +155,16 @@ function checkSecrets() {
 
 function checkLogs() {
   const files = [];
-  for (const d of ['lib', 'public']) {
+  const walk = (dir) => {
     let ents = [];
-    try { ents = readdirSync(join(ROOT, d), { withFileTypes: true }); } catch { /* none */ }
-    for (const e of ents) if (e.isFile() && e.name.endsWith('.js')) files.push(join(ROOT, d, e.name));
-  }
+    try { ents = readdirSync(dir, { withFileTypes: true }); } catch { /* none */ }
+    for (const e of ents) {
+      if (e.name === 'vendor' || e.name === 'node_modules') continue;
+      if (e.isDirectory()) walk(join(dir, e.name));
+      else if (e.name.endsWith('.js')) files.push(join(dir, e.name));
+    }
+  };
+  for (const d of ['lib', 'public']) walk(join(ROOT, d));
   const hits = [];
   for (const f of files) {
     for (const h of scanConsoleLogs(readFileSync(f, 'utf8'))) hits.push(`${rel(f)}:${h.line}`);
@@ -173,6 +188,7 @@ function main() {
   } else {
     testsLine = `${t.pass}/${t.tests ?? t.pass + t.fail} passed`;
     if (t.fail > 0) reasons.push(`${t.fail} failed tests`);
+    else if (t.status !== 0) { reasons.push('the test run exited with an error (cancelled or timed-out tests?)'); testsLine += ' (exit code ' + t.status + ')'; }
   }
 
   let covLine;
