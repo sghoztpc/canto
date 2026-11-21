@@ -65,3 +65,25 @@ test('omniroute: "all credentials are cooling down" is a rest, not a permanent f
   assert.equal(isPermanentFailure(429, 'rate limited'), false);
   assert.equal(isPermanentFailure(404, 'quota exceeded'), false);
 });
+
+test('refuseBlocked: a reply that is only Gemini\'s "blocked by filters" notice is an error, so the chain moves on; real replies pass through whole', async () => {
+  const { refuseBlocked } = await import('../lib/antigravity.js');
+  const gen = (chunks) => (async function* () { for (const c of chunks) yield c; })();
+  const BLOCK = "This request was blocked by Gemini's filters. They can occasionally trigger by mistake on safe coding, security, or biology-related queries. Please try rephrasing your prompt.";
+  const collect = async (it) => { let s = ''; for await (const c of it) s += typeof c === 'string' ? c : ''; return s; };
+  await assert.rejects(collect(refuseBlocked(gen([BLOCK]))), /blocked the request/);
+  await assert.rejects(collect(refuseBlocked(gen([BLOCK.slice(0, 30), BLOCK.slice(30)]))), /blocked the request/); // split across chunks
+  assert.equal(await collect(refuseBlocked(gen(['CRITICAL lib/x.js:1 - ', 'a real finding that mentions the word blocked']))), 'CRITICAL lib/x.js:1 - a real finding that mentions the word blocked');
+  assert.equal(await collect(refuseBlocked(gen(['ok']))), 'ok'); // short and fine
+  assert.equal(await collect(refuseBlocked(gen([]))), '');
+  // Thinking chunks (objects) are passed through untouched.
+  const seen = [];
+  for await (const c of refuseBlocked(gen([{ thinking: 'hmm' }, 'a long enough answer that is certainly not a filter notice at all, so it flows straight through']))) seen.push(typeof c === 'string' ? 'text' : 'thinking');
+  assert.deepEqual(seen, ['thinking', 'text']);
+});
+
+test('pickGemini: Gemini 4 models are listed, a disabled one and every non-Google model are not', () => {
+  const ids = ['antigravity/gemini-4-neon-high', 'antigravity/gemini-4-argon-medium', 'antigravity/gemini-4-hydrogen-tiered-xhigh', 'antigravity/gemini-4-carbon-disabled',
+    'antigravity/claude-opus-5-5-high', 'antigravity/claude-sonnet-5-5-low', 'antigravity/gpt-oss-120b-medium', 'antigravity/gemini-3.1-flash-image'];
+  assert.deepEqual(pickGemini(ids), ['gemini-4-argon-medium', 'gemini-4-hydrogen-tiered-xhigh', 'gemini-4-neon-high']);
+});
