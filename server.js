@@ -58,6 +58,7 @@ import { loadMemory, memoryPrompt, memorySummary } from './lib/memory.js';
 import { spawn } from 'node:child_process';
 import { omniroute, setOmniRouteKeyFile, hasOmniRouteKey, saveOmniRouteKey, omniRouteAccess } from './lib/omniroute.js';
 import { codex } from './lib/codex.js';
+import { antigravity } from './lib/antigravity.js';
 import { readProviderUsage, FREE_PROVIDERS } from './lib/providerusage.js';
 import { ponytailApplies, ponytailPrompt, ponytailSkills } from './lib/ponytail.js';
 
@@ -114,6 +115,7 @@ const dataPath = (name) => path.join(ROOT, 'data', name);
 setOmniRouteKeyFile(dataPath('omniroute.json'));
 providers.omniroute = omniroute;
 providers.codex = codex; // The Codex plan, through OmniRoute (lib/codex.js).
+providers.antigravity = antigravity; // Gemini through the user's Antigravity sign-in in OmniRoute (lib/antigravity.js).
 
 // API providers (DeepSeek and any other OpenAI-style service), each one a provider of its own.
 const apiStore = createApiStore(dataPath('api-providers.json'));
