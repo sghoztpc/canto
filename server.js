@@ -2337,6 +2337,33 @@ async function route(req, res) {
     return sendJson(res, result.ok ? 200 : 503, result);
   }
 
+  // POST /api/eval/ask {model: "provider:model[@effort]", system, text}: one prompt to one chosen model, no tools, no
+  // history (eval/bughunt.mjs scores the reviewer agents this way). Too big for the model's context -> tooSmall.
+  if (segments[0] === 'eval' && segments[1] === 'ask' && req.method === 'POST') {
+    const body = await readJson(req);
+    if (typeof body.model !== 'string' || typeof body.text !== 'string' || !body.text) return sendJson(res, 400, { error: 'Send model and text.' });
+    const { base, effort } = parseRoleEntry(body.model);
+    const at = base.indexOf(':');
+    const pid = at > 0 ? base.slice(0, at) : '';
+    const model = base.slice(at + 1);
+    if (!providers[pid] || !model) return sendJson(res, 400, { error: `Unknown model "${body.model}".` });
+    const status = await providers[pid].available().catch((err) => ({ available: false, reason: err.message }));
+    if (!status.available) return sendJson(res, 503, { ok: false, unavailable: true, error: status.reason || 'not available' });
+    if (Array.isArray(status.models) && !status.models.includes(model)) return sendJson(res, 503, { ok: false, unavailable: true, error: 'that model is not offered now' });
+    const system = typeof body.system === 'string' ? body.system : '';
+    const size = await modelContext(pid, model);
+    const need = estimateTokens(body.text.length + system.length + 2_000);
+    if (need > size * 0.8) return sendJson(res, 200, { ok: false, tooSmall: true, error: `needs about ${need} tokens; ${pid}:${model} takes ${size}` });
+    const usage = { calls: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+    let reply = '';
+    try {
+      for await (const chunk of providers[pid].stream({ system, messages: [{ role: 'user', text: body.text }], model, effort: effort ?? 'high', signal: AbortSignal.timeout(10 * 60_000), onUsage: (u) => { for (const k of Object.keys(usage)) usage[k] += Number(u?.[k]) || 0; } })) {
+        if (typeof chunk === 'string') reply += chunk;
+      }
+    } catch (err) { return sendJson(res, 502, { ok: false, error: String(err.message ?? err).slice(0, 200) }); }
+    return sendJson(res, 200, { ok: true, text: reply, usage });
+  }
+
   // ------------------------------------------------ connectors
   // The sign-in window for a blocked source: POST /api/access/signin {url}.
   if (segments[0] === 'access' && segments[1] === 'signin' && req.method === 'POST') {
