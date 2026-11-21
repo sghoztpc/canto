@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SETS, plant, excerptOf, parseFindings, scoreFindings } from './planted.js';
+import { isRateLimited, paceFor, sleep, withRetry } from './pace.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(here, '..');
@@ -41,8 +42,21 @@ const control = excerptOf(await readFile(path.join(ROOT, controlPlan.file), 'utf
 const task = (file, text) => `Review this file. The whole file is below with line numbers; there is no git here, so treat all of it as the change under review.\n\n<file path="${file}">\n${numbered(text)}\n</file>`;
 
 async function ask(model, text) {
-  const res = await fetch(`${BASE}/api/eval/ask`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model, system, text }) });
-  return res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+  // A rate-limit answer is waited out (45 s, 90 s, ...), not recorded as a failure; a paced model also gets a gap after each call.
+  const r = await withRetry(() => askOnce(model, text), { tries: 4, waitMs: 45_000, shouldRetryResult: (x) => !x.ok && !x.tooSmall && isRateLimited(x.error) });
+  const gap = paceFor(model).gapMs;
+  if (gap) await sleep(gap);
+  return r;
+}
+
+async function askOnce(model, text) {
+  try {
+    const res = await fetch(`${BASE}/api/eval/ask`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model, system, text }) });
+    return await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+  } catch (err) {
+    // A model that hangs past the client's 5-minute header wait must not end the whole run.
+    return { ok: false, error: `no answer from the server (${err.cause?.code ?? err.message})` };
+  }
 }
 
 const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : 'n/a');

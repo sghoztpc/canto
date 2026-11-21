@@ -23,6 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { variants, score, scoreRepeats, againstBaseline, FLAW_IDS } from './flaws.js';
 import { structureChecks } from '../lib/review.js';
+import { isRateLimited, paceFor, sleep, withRetry } from './pace.js';
 import { loadStandard } from '../lib/standards.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -43,6 +44,10 @@ const standard = await loadStandard('course');
 const scopeNote = (lessons) => `This module is an excerpt made for a test: it holds only Lessons ${lessons.join(' and ')}, plus the module's closing sections (answers, glossary). Judge only those lessons. Lessons that the overview names but that are not in the file are out of scope: do not fail a check because they are missing. No source files are given, so judge the checks from the module itself.`;
 
 async function judge(text, name, lessons, reviewer) {
+  return withRetry(() => judgeOnce(text, name, lessons, reviewer), { tries: 4, waitMs: 45_000, shouldRetry: (e) => !e.tooSmall && isRateLimited(e.message) });
+}
+
+async function judgeOnce(text, name, lessons, reviewer) {
   const res = await fetch(`${BASE}/api/eval/review`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ files: [{ path: name, text }], checks: FLAW_IDS, inventory: scopeNote(lessons), ...(reviewer ? { reviewer } : {}) }),
@@ -64,6 +69,7 @@ async function structure(text, name) {
 
 // One reviewer (or the list, when reviewer is '') against the whole test set, `repeats` times per module.
 async function runSet(reviewer, repeats) {
+  const pace = paceFor(reviewer); // Gemini through Antigravity: one request at a time, with a gap
   const state = { stop: '' }; // set when the model is unavailable or too small: no point asking it again
   const runSubject = async (s) => {
     const good = await readFile(path.join(here, 'fixtures', s.id, 'good.md'), 'utf8');
@@ -75,6 +81,7 @@ async function runSet(reviewer, repeats) {
         const t0 = Date.now();
         try {
           const j = await judge(v.text, name, s.lessons, reviewer);
+          if (pace.gapMs) await sleep(pace.gapMs);
           rows.push({
             subject: s.id, heldOut: !!s.heldOut, variant, repeat, expect: v.expect, seconds: Math.round((Date.now() - t0) / 1000),
             reviewer: j.reviewer ? `${j.reviewer.provider}:${j.reviewer.model}` : '', second: j.second ? `${j.second.provider}:${j.second.model}` : (j.noSecond ?? ''),
@@ -92,7 +99,8 @@ async function runSet(reviewer, repeats) {
     }
     return rows;
   };
-  const rows = (await Promise.all(subjects.map(runSubject))).flat();
+  let rows;
+  if (pace.serial) { rows = []; for (const s of subjects) rows.push(...(await runSubject(s))); } else rows = (await Promise.all(subjects.map(runSubject))).flat();
   return { rows, stopped: state.stop };
 }
 
