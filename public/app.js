@@ -171,12 +171,41 @@ function showFatal(err) {
   $('scroller').scrollTop = $('scroller').scrollHeight;
 }
 
+async function undoEdits(messageId = null) {
+  if (currentBusy() || !state.chat) return;
+  const msgs = state.chat.messages ?? [];
+  const target = messageId
+    ? msgs.find((m) => m.id === messageId && m.role === 'assistant' && !m.undone)
+    : [...msgs].reverse().find((m) => m.role === 'assistant' && !m.undone && m.parts.some((p) => p.t === 'tool' && p.change && !p.change.skipped));
+  if (!target) { showFatal(new Error('Nothing to undo in this chat.')); return; }
+  const paths = [...new Set(target.parts.filter((p) => p.t === 'tool' && p.change && !p.change.skipped).map((p) => p.change.path))];
+  if (!paths.length) { showFatal(new Error('Nothing to undo in this turn.')); return; }
+  if (!confirm(`Undo file edits from this turn?\n\nFiles affected:\n- ${paths.join('\n- ')}`)) return;
+  try {
+    const res = await api(`chats/${state.chat.id}/undo`, { method: 'POST', body: messageId ? { messageId } : {} });
+    target.undone = true;
+    renderThread();
+    refreshPanel();
+    const parts = [];
+    if (res.restored?.length) parts.push(`restored ${res.restored.length}`);
+    if (res.deleted?.length) parts.push(`removed ${res.deleted.length}`);
+    if (res.skipped?.length) parts.push(`skipped ${res.skipped.length}`);
+    if (parts.length) {
+      $('thread').append(el('div', { className: 'progress-note', textContent: `Undo complete: ${parts.join(', ')}.` }));
+      $('scroller').scrollTop = $('scroller').scrollHeight;
+    }
+  } catch (err) {
+    showFatal(err);
+  }
+}
+
 // ---------------------------------------------------------------- extracted UI modules
 
 const sidePanel = createSidePanel({
   $, el, state, api, showFatal,
   folderName: (f) => folderName(f),
   send: (...args) => send(...args),
+  undoEdits,
 });
 const { openPanel, refreshPanel, runInit } = sidePanel;
 
@@ -190,6 +219,7 @@ const threadView = createThreadView({
   setInput: (v) => setInput(v),
   send: (...args) => send(...args),
   openChat: (id) => openChat(id),
+  undoEdits,
   recentFolders: () => recentFolders(),
   folderName: (f) => folderName(f),
   setWorkspace: (v) => setWorkspace(v),
@@ -209,7 +239,7 @@ const shellControls = createShellControls({
 });
 const {
   renderWorkspace, openWorkspacePanel, chooseFolder, closeWorkspacePanel, setWorkspace,
-  chatMode, renderMode, setMode, cycleMode,
+  chatMode, renderMode, setMode, cycleMode, setVerifyCmd,
   setSidebarClosed, showTopBar,
 } = shellControls;
 
@@ -239,7 +269,7 @@ const composer = createComposer({
   openModelMenu: () => modelMenu.open(),
   openSettings: (s) => settingsWindow.open(s),
   newChat: (...args) => newChat(...args),
-  openPanel, runInit, cycleMode,
+  openPanel, runInit, undoEdits, setVerifyCmd, cycleMode,
   currentBusy, stopCurrentChat,
   setStudy: (on) => setStudy(on),
   renderAttachments, send, showFatal,

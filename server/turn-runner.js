@@ -15,22 +15,25 @@ import { learnerDigest, recordProgress } from '../lib/learner.js';
 import { effortPrompt, GUIDE_PROMPT } from '../lib/levels.js';
 import {
   MarkerStream, toModelMessages, buildSystemPrompt, describeConnectors,
-  invokeToolCall, jsonToolCall, CONTINUE,
+  invokeToolCall, jsonToolCall, CONTINUE, isParallelReadCall, MAX_PARALLEL_READS,
 } from '../lib/markers.js';
 import { loadMemory, memoryPrompt } from '../lib/memory.js';
 import { modeOf, modePrompt, contextOf, contextPrompt } from '../lib/modes.js';
 import { ponytailApplies, ponytailPrompt } from '../lib/ponytail.js';
 import { ProviderError } from '../lib/providers.js';
+import { buildRepoMap, repoMapPrompt } from '../lib/repomap.js';
 import { planWriter, noModelNotice, nextInRole } from '../lib/roles.js';
 import { manySources } from '../lib/router.js';
 import {
   readSessionMemory, writeSessionMemory, buildSessionSummaryFallback, sessionMemoryPrompt,
 } from '../lib/sessionmemory.js';
 import { loadStandard, standardBrief } from '../lib/standards.js';
+import { execute } from '../lib/tools.js';
 import { planTask } from './tools-and-agents.js';
 
 const textToolCall = (text) => invokeToolCall(text) ?? dsmlToolCall(text) ?? jsonToolCall(text);
 const MAX_STEPS = 30;
+const MAX_VERIFY_RETRIES = 3;
 const STEPS_LEFT_WARNING = 6;
 const stepsLeftNote = (n) => `[Canto: only ${n} tool steps are left in this turn. Stop reading now. Write what you have into files, then end with a short note of what is done and what is next, so "continue" can pick up from it.]`;
 
@@ -48,6 +51,7 @@ export function createTurnRunner(ctx) {
   } = ctx;
 
   const sessionMemCache = new Map();
+  const repoMapCache = new Map();
 
   function chatMemory(folder) {
     return loadMemory({ home: os.homedir(), folder: folder ?? null }).catch((err) => {
@@ -97,16 +101,32 @@ export function createTurnRunner(ctx) {
         sessionMemBlock = cached.block;
       }
     }
+    let repoMapBlock = '';
+    let repoMapText = '';
+    if (!unattended && !compact && chat.workspace) {
+      const cachedMap = repoMapCache.get(chat.id);
+      if (!cachedMap || cachedMap.workspace !== chat.workspace) {
+        const map = await buildRepoMap(chat.workspace).catch(() => ({ text: '', fileCount: 0, truncated: false }));
+        const block = repoMapPrompt(map);
+        repoMapCache.set(chat.id, { workspace: chat.workspace, block, text: map.text });
+        repoMapBlock = block;
+        repoMapText = map.text;
+      } else {
+        repoMapBlock = cachedMap.block;
+        repoMapText = cachedMap.text;
+      }
+    }
     const modeAndContext = unattended ? '' : modePrompt(modeOf(chat)) + contextPrompt(contextOf(chat));
     const parts = {
       connectors: describeConnectors(connectorTools).length,
       memory: memoryPrompt(memory).length + sessionMemBlock.length,
+      repoMap: repoMapBlock.length,
       ponytail: ponytail.length,
       mode: modeAndContext.length,
       agents: access[0] ? agentsPrompt(agents, teamChains()).length : 0,
     };
     parts.core = core.length - parts.connectors - parts.agents;
-    return { text: core + memoryPrompt(memory) + sessionMemBlock + ponytail + modeAndContext, parts };
+    return { text: core + memoryPrompt(memory) + sessionMemBlock + repoMapBlock + ponytail + modeAndContext, parts, repoMapText };
   }
 
   async function runTurn(req, res, chat, body, { unattended = false } = {}) {
@@ -126,7 +146,8 @@ export function createTurnRunner(ctx) {
 
     if (retry) {
       const last = chat.messages.at(-1);
-      const unfinished = last?.role === 'user' || last?.parts.at(-1)?.t === 'tool';
+      const lastPart = last?.parts.at(-1);
+      const unfinished = last?.role === 'user' || (lastPart?.t === 'tool' && !(lastPart.name === 'verify' && (lastPart.status === 'ok' || lastPart.status === 'denied')));
       if (!unfinished) return sendJson(res, 400, { error: 'Nothing to retry.' });
     } else {
       const files = [];
@@ -287,12 +308,29 @@ export function createTurnRunner(ctx) {
         size: await modelContext(provider.id, model),
         ratio: fitRatio,
       }).messages;
+      const calls = [];
+      let stopStream = false;
       const take = (events) => {
         for (const event of events) {
-          if (event.type === 'tool_call') return event.raw;
+          if (event.type === 'tool_call') {
+            const parallel = isParallelReadCall(event.raw);
+            if (!parallel) {
+              // If we already collected parallel read calls, run them first and stop here.
+              if (calls.length === 0) calls.push(event.raw);
+              stopStream = true;
+              return;
+            }
+            calls.push(event.raw);
+            if (calls.length >= MAX_PARALLEL_READS) {
+              stopStream = true;
+              return;
+            }
+            continue;
+          }
+          // Ignore stray text emitted after the first tool call in a batch so the model cannot hallucinate results.
+          if (calls.length > 0 && event.type === 'text') continue;
           addEvent(event);
         }
-        return null;
       };
       const onModel = (name) => { if (provider.id === 'codex' || provider.id === 'antigravity') { turn.wire = name; emit({ type: 'wire', model: name }); } };
       for await (const chunk of provider.stream({ system, messages, model, signal, effort, fast, onNotice, onUsage, onModel })) {
@@ -300,20 +338,20 @@ export function createTurnRunner(ctx) {
           addEvent({ type: 'thinking', text: chunk.thinking });
           continue;
         }
-        const raw = take(markers.feed(chunk));
-        if (raw !== null) {
+        take(markers.feed(chunk));
+        if (stopStream) {
           step.abort();
-          return raw;
+          return calls;
         }
       }
-      const last = take(markers.flush());
-      if (last !== null) return last;
+      take(markers.flush());
+      if (calls.length) return calls;
       const reply = turn.parts.findLast((p) => p.t === 'text');
       const call = reply && textToolCall(reply.text);
-      if (!call) return null;
+      if (!call) return [];
       reply.text = call.before;
       emit({ type: 'retext', text: reply.text });
-      return call.raw;
+      return [call.raw];
     }
 
     let teamAsk = null;
@@ -435,10 +473,12 @@ export function createTurnRunner(ctx) {
         }
       }
       let finished = false;
+      let verifyRetries = 0;
+      let editedSinceVerify = turn.parts.some((p) => p.t === 'tool' && p.status === 'ok' && (p.name === 'write_file' || p.name === 'edit_file' || (approvePlan && p.name === 'delegate')));
       for (let steps = 0; steps < MAX_STEPS && !abort.signal.aborted; steps++) {
-        let raw;
+        let calls;
         try {
-          raw = await modelStep();
+          calls = await modelStep();
         } catch (err) {
           if (!(err instanceof ProviderError) || providerId !== 'auto' || abort.signal.aborted) throw err;
           cooldowns.note(turn.provider, turn.model, err);
@@ -467,14 +507,95 @@ export function createTurnRunner(ctx) {
         closeThinking();
         await pendingWrites;
         if (abort.signal.aborted) break;
-        if (raw === null) {
+        if (!calls.length) {
+          if (!unattended && body.auto !== true && chat.verifyCmd && workspace?.length && editedSinceVerify && verifyRetries < MAX_VERIFY_RETRIES) {
+            editedSinceVerify = false;
+            verifyRetries++;
+            const verifyPart = {
+              t: 'tool',
+              id: randomUUID(),
+              name: 'verify',
+              args: { command: chat.verifyCmd },
+              summary: `Verify: ${chat.verifyCmd}`,
+              status: 'running',
+              result: null,
+            };
+            turn.parts.push(verifyPart);
+            emit({ type: 'tool_start', id: verifyPart.id, name: verifyPart.name, args: verifyPart.args, summary: verifyPart.summary });
+            const hooksConfig = await loadHooks({ home: os.homedir(), hooksFile: dataPath('hooks.json') }).catch(() => null);
+            if (hooksConfig) {
+              const pre = await runHooks({
+                event: 'PreToolUse', hooksConfig, chatId: chat.id, workspace: workspace[0] ?? null,
+                toolName: 'run_command', toolArgs: { command: chat.verifyCmd },
+              }).catch((err) => ({ blocked: false, reason: '', warnings: [err.message] }));
+              for (const w of pre.warnings ?? []) console.warn(w);
+              if (pre.blocked) {
+                verifyPart.status = 'denied';
+                verifyPart.result = `Blocked by PreToolUse hook: ${pre.reason}`;
+                emit({ type: 'tool_result', id: verifyPart.id, status: 'denied', result: verifyPart.result });
+                finished = true;
+                break;
+              }
+            }
+            let out = '';
+            let passed = false;
+            try {
+              out = await execute(workspace, 'run_command', { command: chat.verifyCmd, timeout_seconds: 120 }, abort.signal);
+              passed = /^Exit code 0\.\r?\n/.test(out);
+            } catch (err) {
+              out = err.message;
+            }
+            if (hooksConfig && !abort.signal.aborted) {
+              await runHooks({
+                event: 'PostToolUse', hooksConfig, chatId: chat.id, workspace: workspace[0] ?? null,
+                toolName: 'run_command', toolArgs: { command: chat.verifyCmd }, toolResult: out,
+              }).then((post) => { for (const w of post.warnings ?? []) console.warn(w); })
+                .catch((err) => console.warn('PostToolUse hook failed:', err.message));
+            }
+            if (abort.signal.aborted) {
+              verifyPart.status = 'cancelled';
+              verifyPart.result = 'Stopped.';
+              emit({ type: 'tool_result', id: verifyPart.id, status: 'cancelled', result: 'Stopped.' });
+              break;
+            }
+            if (passed) {
+              verifyPart.status = 'ok';
+              verifyPart.result = out;
+              emit({ type: 'tool_result', id: verifyPart.id, status: 'ok', result: out });
+              finished = true;
+              break;
+            }
+            const retryNote = verifyRetries < MAX_VERIFY_RETRIES
+              ? `\n\n[Canto: Verify command failed (attempt ${verifyRetries}/${MAX_VERIFY_RETRIES}). Fix the errors above and try again.]`
+              : `\n\n[Canto: Verify command failed (${verifyRetries}/${MAX_VERIFY_RETRIES} attempts reached). Summarize what failed so the user can decide next steps.]`;
+            verifyPart.status = 'error';
+            verifyPart.result = out + retryNote;
+            emit({ type: 'tool_result', id: verifyPart.id, status: 'error', result: verifyPart.result });
+            await save();
+            emit({ type: 'step' });
+            continue;
+          }
           finished = true;
           break;
         }
         if (unattended) {
           turn.parts.push({ t: 'tool', id: randomUUID(), name: 'unavailable', args: {}, summary: 'A tool was requested', status: 'denied', result: 'Scheduled runs cannot use tools, because nobody is there to approve them. Finish without tools.' });
+        } else if (calls.length === 1) {
+          const beforeLen = turn.parts.length;
+          await runTool(chat, workspace, calls[0], turn, emit, abort.signal, { onUsage });
+          for (let i = beforeLen; i < turn.parts.length; i++) {
+            const p = turn.parts[i];
+            if (p.t === 'tool' && (p.name === 'write_file' || p.name === 'edit_file') && p.status === 'ok') {
+              editedSinceVerify = true;
+            }
+          }
+          if (MAX_STEPS - steps - 1 === STEPS_LEFT_WARNING) {
+            const last = turn.parts.findLast((p) => p.t === 'tool' && !p.agent);
+            if (last) last.result = `${last.result ?? ''}\n\n${stepsLeftNote(STEPS_LEFT_WARNING)}`;
+          }
         } else {
-          await runTool(chat, workspace, raw, turn, emit, abort.signal, { onUsage });
+          const batchId = randomUUID();
+          await Promise.all(calls.map((rawCall) => runTool(chat, workspace, rawCall, turn, emit, abort.signal, { onUsage, batchId })));
           if (MAX_STEPS - steps - 1 === STEPS_LEFT_WARNING) {
             const last = turn.parts.findLast((p) => p.t === 'tool' && !p.agent);
             if (last) last.result = `${last.result ?? ''}\n\n${stepsLeftNote(STEPS_LEFT_WARNING)}`;

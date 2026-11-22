@@ -98,14 +98,16 @@ export function createShellControls({
     return MODE_INFO[mode] ? mode : state.chat?.autoEdits ? 'acceptEdits' : 'ask';
   };
   const chatContextPreset = () => (CONTEXT_INFO[state.chat?.context] ? state.chat.context : null);
+  const chatVerifyCmd = () => (typeof state.chat?.verifyCmd === 'string' && state.chat.verifyCmd.trim() ? state.chat.verifyCmd.trim() : null);
 
   function renderMode() {
     const button = $('mode-button');
     const mode = chatMode();
     const ctx = chatContextPreset();
+    const verify = chatVerifyCmd();
     button.dataset.mode = mode;
-    button.textContent = ctx ? `${MODE_INFO[mode].short} · ${CONTEXT_INFO[ctx].label}` : MODE_INFO[mode].short;
-    button.title = `${MODE_INFO[mode].label}: ${MODE_INFO[mode].desc}${ctx ? ` | Context: ${CONTEXT_INFO[ctx].label} (${CONTEXT_INFO[ctx].desc})` : ''}`;
+    button.textContent = [MODE_INFO[mode].short, ctx ? CONTEXT_INFO[ctx].label : null, verify ? 'Verify' : null].filter(Boolean).join(' · ');
+    button.title = `${MODE_INFO[mode].label}: ${MODE_INFO[mode].desc}${ctx ? ` | Context: ${CONTEXT_INFO[ctx].label} (${CONTEXT_INFO[ctx].desc})` : ''}${verify ? ` | Verify: ${verify}` : ''}`;
     if (!$('mode-menu').hidden) renderModeMenu();
   }
 
@@ -138,7 +140,7 @@ export function createShellControls({
       row.setAttribute('aria-checked', mode === current);
       row.onclick = () => { closeModeMenu(); setMode(mode); };
       return row;
-    }), contextRow(), teamRow(), el('p', { className: 'menu-note', textContent: 'Shift+Tab switches modes.' }));
+    }), contextRow(), teamRow(), verifyRow(), el('p', { className: 'menu-note', textContent: 'Shift+Tab switches modes.' }));
   }
 
   async function setContext(value) {
@@ -189,6 +191,38 @@ export function createShellControls({
       el('span', { className: 'menu-label', textContent: `Team: ${chatTeam() === 'off' ? 'Off' : 'Auto'}` }),
       el('span', { className: 'mode-desc', textContent: chatTeam() === 'off' ? 'Click for Auto' : 'Click for Off' }));
     row.onclick = () => setTeam(chatTeam() === 'off' ? 'auto' : 'off');
+    return row;
+  }
+
+  async function setVerifyCmd(value) {
+    if (!state.chat) return;
+    let next = value;
+    if (next === undefined) {
+      const entered = prompt('Command to auto-run after file edits (leave empty to turn off):', chatVerifyCmd() ?? '');
+      if (entered === null) return;
+      next = entered.trim() || null;
+    }
+    const previous = state.chat.verifyCmd ?? null;
+    if (next) state.chat.verifyCmd = next;
+    else delete state.chat.verifyCmd;
+    renderMode();
+    try {
+      await api(`chats/${state.chat.id}`, { method: 'PATCH', body: { verifyCmd: next } });
+    } catch (err) {
+      if (previous) state.chat.verifyCmd = previous;
+      else delete state.chat.verifyCmd;
+      renderMode();
+      showFatal(err);
+    }
+  }
+
+  function verifyRow() {
+    const cur = chatVerifyCmd();
+    const short = cur && cur.length > 22 ? `${cur.slice(0, 21)}…` : cur;
+    const row = el('button', { type: 'button', className: 'menu-row team-row', title: cur ? `Auto-runs "${cur}" after edits (up to 3 fix retries). Click to change or clear.` : 'Auto-run a test or check command after file edits, and let the model fix failures automatically.' },
+      el('span', { className: 'menu-label', textContent: cur ? `Verify: ${short}` : 'Verify: Off' }),
+      el('span', { className: 'mode-desc', textContent: cur ? 'Click to change' : 'Click to set' }));
+    row.onclick = () => { closeModeMenu(); setVerifyCmd(undefined); };
     return row;
   }
 
@@ -336,7 +370,7 @@ export function createShellControls({
 
   return {
     renderWorkspace, openWorkspacePanel, chooseFolder, closeWorkspacePanel, setWorkspace,
-    chatMode, renderMode, setMode, cycleMode,
+    chatMode, renderMode, setMode, cycleMode, setVerifyCmd,
     setSidebarClosed, showTopBar,
   };
 }

@@ -75,7 +75,12 @@ export function createToolsAndAgents(ctx) {
 
   async function runTool(chat, workspace, raw, turn, emit, signal, options = {}) {
     const call = parseToolCall(raw);
-    const part = { t: 'tool', id: randomUUID(), name: call.name ?? 'unknown', args: call.args ?? {}, summary: call.name ?? 'Invalid tool call', status: 'running', result: '', ...(options.sub ? { agent: options.sub.agent.name } : {}) };
+    const part = {
+      t: 'tool', id: randomUUID(), name: call.name ?? 'unknown', args: call.args ?? {},
+      summary: call.name ?? 'Invalid tool call', status: 'running', result: '',
+      ...(options.sub ? { agent: options.sub.agent.name } : {}),
+      ...(options.batchId ? { batchId: options.batchId } : {}),
+    };
     turn.parts.push(part);
     const guard = options.sub ? null : repeatGuardFor(turn);
     const repeat = guard && !call.error ? guard.check(call.name, call.args) : null;
@@ -83,7 +88,7 @@ export function createToolsAndAgents(ctx) {
       part.summary = `Repeat of step ${repeat.step}: ${String(call.name).slice(0, 60)}`;
       part.status = 'ok';
       part.result = repeatNote(repeat.step);
-      emit({ type: 'tool_start', id: part.id, name: part.name, args: part.args, summary: part.summary, kind: 'read', approval: false });
+      emit({ type: 'tool_start', id: part.id, name: part.name, args: part.args, summary: part.summary, kind: 'read', approval: false, ...(options.batchId ? { parallel: true } : {}) });
       emit({ type: 'tool_result', id: part.id, status: part.status, result: part.result });
       return part;
     }
@@ -172,7 +177,7 @@ export function createToolsAndAgents(ctx) {
       return finish('denied', verdict.refuse);
     }
     const approval = verdict.ask;
-    emit({ type: 'tool_start', id: part.id, name: part.name, args: part.args, summary: part.summary, kind: prepared.kind, approval, canAutoEdit: prepared.kind === 'edit' && !prepared.alwaysAsk && mode === 'ask' });
+    emit({ type: 'tool_start', id: part.id, name: part.name, args: part.args, summary: part.summary, kind: prepared.kind, approval, canAutoEdit: prepared.kind === 'edit' && !prepared.alwaysAsk && mode === 'ask', ...(part.batchId ? { parallel: true } : {}) });
 
     if (approval) {
       part.status = 'waiting';
@@ -201,6 +206,7 @@ export function createToolsAndAgents(ctx) {
     try {
       const tracked = prepared.kind === 'edit' && !isConnector;
       const before = tracked ? await snapshot(workspace, call.args.path).catch(() => null) : null;
+      const beforeRoot = tracked ? (await resolveInside(workspace, call.args.path).catch(() => null))?.root ?? null : null;
       const result = isDelegate
         ? await delegate(chat, workspace, call.args.plan_build === true ? { ...agent, maxSteps: PLAN_BUILD_STEPS } : agent, call.args.task, part, turn, emit, signal, onUsage)
         : isJob
@@ -227,7 +233,7 @@ export function createToolsAndAgents(ctx) {
       }
       if (before) {
         const after = await snapshot(workspace, call.args.path).catch(() => null);
-        part.change = { path: before.path, before: before.text, after: after?.text ?? null, ...(before.skipped || after?.skipped ? { skipped: before.skipped ?? after.skipped } : {}) };
+        part.change = { path: before.path, ...(beforeRoot ? { root: beforeRoot } : {}), before: before.text, after: after?.text ?? null, ...(before.skipped || after?.skipped ? { skipped: before.skipped ?? after.skipped } : {}) };
       }
       finish('ok', signal.aborted ? `Cancelled while running.\n${result}` : result);
     } catch (err) {

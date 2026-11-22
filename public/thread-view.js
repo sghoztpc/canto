@@ -22,7 +22,7 @@ const artifactIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y=
 export function createThreadView({
   $, el, state, api, themeById, centerOf,
   applyTheme, revealTheme, currentBusy, showFatal,
-  openPanel, openArtifact, setInput, send, openChat,
+  openPanel, openArtifact, setInput, send, openChat, undoEdits,
   recentFolders, folderName, setWorkspace, chooseFolder,
 }) {
   const thread = $('thread');
@@ -119,6 +119,7 @@ export function createThreadView({
     card.append(el('summary', {},
       el('span', { className: 'mark' }),
       el('span', { className: 'label', textContent: part.summary, title: part.summary }),
+      ...(part.parallel || part.batchId ? [el('span', { className: 'file-diff-tag', textContent: 'parallel' })] : []),
       el('span', { className: 'state' })));
     const detail = el('div', { className: 'detail' }, ...toolArgsView(part.name, part.args));
     card.append(detail);
@@ -244,6 +245,16 @@ export function createThreadView({
     if (message.role === 'user') row.append(actionButton('Revert to this message', 'revert', () => revertToMessage(message)));
     if (message.role === 'assistant') {
       row.append(actionButton('Retry', 'retry', () => retryMessage(message)), actionButton('Branch into a new chat', 'branch', () => branchFrom(message)));
+      const hasEdits = message.parts.some((p) => p.t === 'tool' && p.change && !p.change.skipped);
+      if (hasEdits) {
+        if (message.undone) {
+          row.append(el('span', { className: 'file-diff-tag', textContent: 'undone', title: 'File edits from this turn were undone' }));
+        } else if (undoEdits) {
+          const btn = el('button', { type: 'button', className: 'btn', textContent: 'Undo edits', title: 'Restore files changed in this turn', style: 'padding:2px 8px;font-size:11px;margin-left:4px' });
+          btn.onclick = () => undoEdits(message.id);
+          row.append(btn);
+        }
+      }
     }
     return row;
   }
@@ -371,7 +382,8 @@ export function createThreadView({
       thread.append(m.role === 'user' ? renderUser(m) : renderAssistant(m));
     }
     const last = chat.messages.at(-1);
-    const unfinished = last.role === 'user' || last.parts.at(-1)?.t === 'tool';
+    const lastPart = last.parts.at(-1);
+    const unfinished = last.role === 'user' || (lastPart?.t === 'tool' && !(lastPart.name === 'verify' && (lastPart.status === 'ok' || lastPart.status === 'denied')));
     if (unfinished && !currentBusy()) showError('This turn stopped before the model finished.');
     toBottom();
   }

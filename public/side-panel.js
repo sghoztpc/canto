@@ -22,7 +22,7 @@ const TERM_THEME = {
 
 const MEMORY_SCOPES = { user: 'You', project: 'Project', local: 'Local' };
 
-export function createSidePanel({ $, el, state, api, showFatal, folderName, send }) {
+export function createSidePanel({ $, el, state, api, showFatal, folderName, send, undoEdits }) {
   state.panel = null; // 'changes', 'memory', 'side', 'terminal' or null.
   state.sideDraft = '';
   state.sideBusy = null;
@@ -336,7 +336,11 @@ export function createSidePanel({ $, el, state, api, showFatal, folderName, send
       if (file.path === focusPath) queueMicrotask(() => card.scrollIntoView({ block: 'start' }));
       return card;
     });
-    return [el('p', { className: 'panel-summary' }, `${files.length} file${files.length === 1 ? '' : 's'} changed `, el('span', { className: 'diff-plus', textContent: `+${sum.added}` }), ' ', el('span', { className: 'diff-minus', textContent: `−${sum.removed}` })), ...views];
+    const canUndo = (state.chat?.messages ?? []).some((m) => m.role === 'assistant' && !m.undone && m.parts.some((p) => p.t === 'tool' && p.change && !p.change.skipped));
+    const undoBtn = canUndo && undoEdits
+      ? [el('button', { type: 'button', className: 'btn', textContent: 'Undo last turn', style: 'margin-left:auto;padding:2px 8px;font-size:11px', onclick: () => undoEdits() })]
+      : [];
+    return [el('p', { className: 'panel-summary', style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap' }, `${files.length} file${files.length === 1 ? '' : 's'} changed `, el('span', { className: 'diff-plus', textContent: `+${sum.added}` }), ' ', el('span', { className: 'diff-minus', textContent: `−${sum.removed}` }), ...undoBtn), ...views];
   }
 
   // ---------------------------------------------------------------- Memory & Context view
@@ -404,11 +408,17 @@ export function createSidePanel({ $, el, state, api, showFatal, folderName, send
         line('Instructions and tools', tokens(c.system.core), 'tokens'),
         ...(c.system.connectors ? [line('Connectors', tokens(c.system.connectors), 'tokens')] : []),
         ...(c.system.memory ? [line('CLAUDE.md files', tokens(c.system.memory), 'tokens')] : []),
+        ...(c.system.repoMap ? [line('Repo map', tokens(c.system.repoMap), 'tokens')] : []),
         ...(c.system.ponytail ? [line('Ponytail rules', tokens(c.system.ponytail), 'tokens')] : []),
         ...(c.system.agents ? [line('Subagent list', tokens(c.system.agents), 'tokens')] : []),
         line('This chat so far', tokens(c.history.sent), c.history.sent < c.history.whole ? `tokens, cut from ${tokens(c.history.whole)}` : 'tokens'),
         line('Sent with the next message', tokens(c.system.total + c.history.sent), 'tokens'),
       ];
+      const mapPreview = c.repoMapText
+        ? [el('details', { className: 'file-diff' },
+          el('summary', {}, el('span', { className: 'file-diff-path', textContent: 'Workspace map preview' })),
+          el('pre', { className: 'panel-note', style: 'white-space:pre-wrap;font-size:11px;padding:6px 8px;margin:0;max-height:220px;overflow:auto', textContent: c.repoMapText }))]
+        : [];
       const used = (u, label) => {
         const fresh = u.input + u.cacheWrite;
         const all = fresh + u.cacheRead;
@@ -417,6 +427,7 @@ export function createSidePanel({ $, el, state, api, showFatal, folderName, send
       box.replaceChildren(
         el('h3', { textContent: 'Context' }),
         ...rows,
+        ...mapPreview,
         ...(c.lastTurn ? [used(c.lastTurn, 'Last reply')] : []),
         ...(c.total && c.total.calls !== c.lastTurn?.calls ? [used(c.total, 'This chat')] : []),
         el('p', { className: 'panel-note', textContent: [

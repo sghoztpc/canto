@@ -5,13 +5,14 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { findUndoTarget, restoreCheckpoint } from '../lib/checkpoints.js';
 import { readJob, removeJob, progressOf, scoreOf, setJobState, readCost } from '../lib/jobs.js';
 import { waitView } from '../lib/jobwait.js';
 import { toModelMessages } from '../lib/markers.js';
 import { memorySummary } from '../lib/memory.js';
 import { MODES, CONTEXT_PRESETS } from '../lib/modes.js';
 import { SideError, runSide } from '../lib/sidechat.js';
-import { validateWorkspace, ToolError } from '../lib/tools.js';
+import { validateWorkspace, resolveInside, ToolError } from '../lib/tools.js';
 
 export function createChatRoutes(ctx) {
   const {
@@ -154,12 +155,32 @@ export function createChatRoutes(ctx) {
         mode: getSettings().defaultMode,
       });
       delete branch.autoEdits;
+      delete branch.verifyCmd;
       delete branch.side;
       delete branch.scheduled;
       delete branch.taskId;
       getChats().push(branch);
       await save();
       return sendJson(res, 201, branch);
+    }
+
+    if (segments[2] === 'undo' && req.method === 'POST') {
+      if (chat.busy) return sendJson(res, 409, { error: 'Wait for the current reply to finish.' });
+      const body = await readJson(req).catch(() => ({}));
+      const target = findUndoTarget(chat.messages, typeof body.messageId === 'string' ? body.messageId : null);
+      if (!target) return sendJson(res, 400, { error: 'Nothing to undo in this chat.' });
+      const roots = [...new Set([chat.workspace, ...getAllowedFolders()].filter(Boolean))];
+      if (!roots.length) return sendJson(res, 400, { error: 'No folder is connected.' });
+      try {
+        const result = await restoreCheckpoint(roots, target.files, { resolveInside });
+        target.message.undone = true;
+        chat.updated = Date.now();
+        await save();
+        return sendJson(res, 200, { ok: true, messageId: target.message.id, ...result });
+      } catch (err) {
+        if (!(err instanceof ToolError)) throw err;
+        return sendJson(res, 400, { error: err.message });
+      }
     }
 
     // ------------------------------------------------ terminal, context, memory
@@ -193,6 +214,7 @@ export function createChatRoutes(ctx) {
       for (const m of turns) for (const key of Object.keys(total)) total[key] += m.usage[key] ?? 0;
       return sendJson(res, 200, {
         system: { ...system.parts, total: system.text.length },
+        repoMapText: system.repoMapText || '',
         history: { sent, whole, messages: chat.messages.length },
         lastTurn: turns.at(-1)?.usage ?? null,
         total: turns.length ? total : null,
@@ -262,7 +284,9 @@ export function createChatRoutes(ctx) {
       if (body.workspace !== undefined) {
         if (chat.busy) return sendJson(res, 409, { error: 'Wait for the current reply to finish.' });
         try {
-          chat.workspace = body.workspace === null ? null : await validateWorkspace(body.workspace);
+          const nextWorkspace = body.workspace === null ? null : await validateWorkspace(body.workspace);
+          if (nextWorkspace !== chat.workspace) delete chat.verifyCmd;
+          chat.workspace = nextWorkspace;
         } catch (err) {
           if (!(err instanceof ToolError)) throw err;
           return sendJson(res, 400, { error: err.message });
@@ -278,6 +302,8 @@ export function createChatRoutes(ctx) {
       if (body.context === null || body.context === '') delete chat.context;
       else if (CONTEXT_PRESETS.includes(body.context)) chat.context = body.context;
       if (body.team === 'auto' || body.team === 'off') chat.team = body.team;
+      if (body.verifyCmd === null || body.verifyCmd === '') delete chat.verifyCmd;
+      else if (typeof body.verifyCmd === 'string' && body.verifyCmd.trim()) chat.verifyCmd = body.verifyCmd.trim().slice(0, 300);
       if (body.projectId === null) delete chat.projectId;
       else if (getProjects().some((p) => p.id === body.projectId)) chat.projectId = body.projectId;
       if (body.scheduled === false) { delete chat.scheduled; delete chat.taskId; }

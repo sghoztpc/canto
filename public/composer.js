@@ -4,7 +4,7 @@ import { Wallpaper } from './wallpapers.js';
 export function createComposer({
   $, el, state, api, themes, centerOf,
   getShownTheme, applyTheme, closeWorkspacePanel, openWorkspacePanel,
-  openModelMenu, openSettings, newChat, openPanel, runInit,
+  openModelMenu, openSettings, newChat, openPanel, runInit, undoEdits, setVerifyCmd,
   cycleMode, currentBusy, stopCurrentChat, setStudy,
   renderAttachments, send, showFatal, setSidebarClosed,
 }) {
@@ -96,6 +96,8 @@ export function createComposer({
     { name: '/memory', help: 'See and edit the CLAUDE.md files this chat reads', run: () => openPanel('memory') },
     { name: '/context', help: 'See where this chat\'s tokens go', run: () => openPanel('memory') },
     { name: '/init', help: 'Have the model write a CLAUDE.md for this folder', run: () => runInit() },
+    { name: '/undo', help: 'Restore files from the last edit turn', run: () => undoEdits() },
+    { name: '/verify', help: 'Auto-run a test/check command after edits (or /verify off)', run: () => { setInput('/verify '); input.focus(); } },
   ];
 
   function closeSlash() { $('slash-menu').hidden = true; }
@@ -207,6 +209,17 @@ export function createComposer({
     if (!typed && !files.length) return;
     const directTheme = themeFromArgument(typed);
     if (directTheme) { setInput(''); applyTheme(directTheme.id, { point: centerOf($('composer')) }); return; }
+
+    if (/^\/undo$/i.test(typed)) { setInput(''); closeSlash(); undoEdits?.(); return; }
+    const verifyMatch = typed.match(/^\/verify(?:\s+([\s\S]+))?$/i);
+    if (verifyMatch) {
+      setInput('');
+      closeSlash();
+      const arg = (verifyMatch[1] ?? '').trim();
+      if (!arg) { setVerifyCmd?.(undefined); return; }
+      setVerifyCmd?.(/^(off|none|clear)$/i.test(arg) ? null : arg);
+      return;
+    }
 
     const learn = typed.match(/^\/learn(?:\s+([\s\S]+))?$/i);
     if (learn) setStudy(true);

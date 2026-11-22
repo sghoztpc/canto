@@ -315,7 +315,7 @@ export function createChatStream({
       } else if (event.type === 'tool_start') {
         paint();
         thinking.remove();
-        const part = { t: 'tool', id: event.id, name: event.name, args: event.args, summary: event.summary, status: 'running', result: '' };
+        const part = { t: 'tool', id: event.id, name: event.name, args: event.args, summary: event.summary, status: 'running', result: '', ...(event.parallel ? { parallel: true } : {}) };
         parts.push(part);
         const card = toolCard(part);
         box.append(card);

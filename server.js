@@ -200,7 +200,7 @@ const STARTER_PLUGINS = [
   { id: randomUUID(), name: 'explain', description: 'Explain something simply, with an example', prompt: 'Explain this step by step, in simple words, with one concrete example:\n\n{{input}}', enabled: true },
 ];
 let plugins = await loadJson('plugins.json', STARTER_PLUGINS);
-const RESERVED_COMMANDS = new Set(['theme', 'workspace', 'model', 'settings', 'new', 'learn', 'learn-skill', 'memory', 'init', 'context']);
+const RESERVED_COMMANDS = new Set(['theme', 'workspace', 'model', 'settings', 'new', 'learn', 'learn-skill', 'memory', 'init', 'context', 'undo', 'verify']);
 
 // Folders the model may work in from every chat, as Claude Code may in its trusted folders.
 // Reads need no approval; edits, commands and secret-looking files still ask.
