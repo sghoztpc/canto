@@ -1496,12 +1496,21 @@ const chatMode = () => {
   return MODE_INFO[mode] ? mode : state.chat?.autoEdits ? 'acceptEdits' : 'ask';
 };
 
+const CONTEXT_INFO = {
+  dev: { label: 'Dev', desc: 'Build & test code' },
+  review: { label: 'Review', desc: 'Find bugs & risks' },
+  research: { label: 'Research', desc: 'Explore & compare' },
+};
+const CONTEXT_CYCLE = [null, 'dev', 'review', 'research'];
+const chatContextPreset = () => (CONTEXT_INFO[state.chat?.context] ? state.chat.context : null);
+
 function renderMode() {
   const button = $('mode-button');
   const mode = chatMode();
+  const ctx = chatContextPreset();
   button.dataset.mode = mode;
-  button.textContent = MODE_INFO[mode].short;
-  button.title = `${MODE_INFO[mode].label}: ${MODE_INFO[mode].desc}`;
+  button.textContent = ctx ? `${MODE_INFO[mode].short} · ${CONTEXT_INFO[ctx].label}` : MODE_INFO[mode].short;
+  button.title = `${MODE_INFO[mode].label}: ${MODE_INFO[mode].desc}${ctx ? ` | Context: ${CONTEXT_INFO[ctx].label} (${CONTEXT_INFO[ctx].desc})` : ''}`;
   if (!$('mode-menu').hidden) renderModeMenu();
 }
 
@@ -1534,7 +1543,34 @@ function renderModeMenu() {
     row.setAttribute('aria-checked', mode === current);
     row.onclick = () => { closeModeMenu(); setMode(mode); };
     return row;
-  }), teamRow(), el('p', { className: 'menu-note', textContent: 'Shift+Tab switches modes.' }));
+  }), contextRow(), teamRow(), el('p', { className: 'menu-note', textContent: 'Shift+Tab switches modes.' }));
+}
+
+async function setContext(value) {
+  if (!state.chat || value === chatContextPreset()) return;
+  const previous = state.chat.context ?? null;
+  if (value) state.chat.context = value;
+  else delete state.chat.context;
+  renderMode();
+  try {
+    await api(`chats/${state.chat.id}`, { method: 'PATCH', body: { context: value } });
+  } catch (err) {
+    if (previous) state.chat.context = previous;
+    else delete state.chat.context;
+    renderMode();
+    showFatal(err);
+  }
+}
+function contextRow() {
+  const cur = chatContextPreset();
+  const next = CONTEXT_CYCLE[(CONTEXT_CYCLE.indexOf(cur) + 1) % CONTEXT_CYCLE.length];
+  const label = cur ? `Context: ${CONTEXT_INFO[cur].label}` : 'Context: Off';
+  const desc = next ? `Click for ${CONTEXT_INFO[next].label}` : 'Click to clear';
+  const row = el('button', { type: 'button', className: 'menu-row team-row', title: 'Focus preset added to the system prompt: Dev, Review, Research, or Off.' },
+    el('span', { className: 'menu-label', textContent: label }),
+    el('span', { className: 'mode-desc', textContent: desc }));
+  row.onclick = () => setContext(next);
+  return row;
 }
 
 // Team mode, per chat: Auto lets several free models share the parts of a big request. Off keeps one model.
@@ -1912,6 +1948,7 @@ const COMMANDS = [
   { name: '/workspace', help: 'Connect a folder for the model to work in', run: () => openWorkspacePanel() },
   { name: '/model', help: 'Choose a model and effort', run: () => modelMenu.open() },
   { name: '/learn', help: 'Turn on Study mode, with an optional topic', run: () => { setInput('/learn '); input.focus(); } },
+  { name: '/learn-skill', help: 'Draft a reusable skill from this chat (saves only after approval)', run: () => { setInput('Draft a reusable skill from what we solved in this chat (name, description, and steps) and ask my approval before saving it.'); input.focus(); } },
   { name: '/settings', help: 'Open settings', run: () => settingsWindow.open() },
   { name: '/new', help: 'Start a new chat', run: () => newChat() },
   { name: '/memory', help: 'See and edit the CLAUDE.md files this chat reads', run: () => openPanel('memory') },

@@ -23,7 +23,7 @@ import { capEffort, effortPrompt, LADDER, GUIDE_PROMPT } from './lib/levels.js';
 // A message that only says to carry on. It keeps the grade of the turn it continues.
 import { CONTINUE } from './lib/markers.js';
 import { mergeSettings } from './lib/settings.js';
-import { contextSize, estimateTokens, fitMessages, foundSoFar, withExtraContext, WRAP_UP_NOTE } from './lib/contextsize.js';
+import { contextSize, estimateTokens, fitMessages, fitRatioFor, JOB_FIT_RATIO, compactBoundaryMessages, foundSoFar, withExtraContext, WRAP_UP_NOTE } from './lib/contextsize.js';
 import { RepeatGuard, repeatNote } from './lib/repeatguard.js';
 import { parseRoleEntry, roleReady, planWriter, noModelNotice, nextInRole } from './lib/roles.js';
 import { WAIT_MS, REVIEW_WAIT_NOTICE, waitNotice, waitView } from './lib/jobwait.js';
@@ -53,8 +53,10 @@ import { ScheduleError, createTask, describeSchedule, isDue, nextRun } from './l
 import { createArtifactStore, parseArtifact } from './lib/artifacts.js';
 import { assignCommands, findClaudeSkills, readSkillFile, searchSkills, skillForModel, skillPrompt } from './lib/skills.js';
 import os from 'node:os';
-import { MODES, decide, isReadOnlyConnectorTool, modeOf, modePrompt } from './lib/modes.js';
+import { MODES, CONTEXT_PRESETS, decide, isReadOnlyConnectorTool, modeOf, modePrompt, contextOf, contextPrompt } from './lib/modes.js';
 import { loadMemory, memoryPrompt, memorySummary } from './lib/memory.js';
+import { readSessionMemory, writeSessionMemory, buildSessionSummaryFallback, sessionMemoryPrompt } from './lib/sessionmemory.js';
+import { saveLearnedSkill } from './lib/learnskill.js';
 import { spawn } from 'node:child_process';
 import { omniroute, setOmniRouteKeyFile, hasOmniRouteKey, saveOmniRouteKey, omniRouteAccess } from './lib/omniroute.js';
 import { codex } from './lib/codex.js';
@@ -228,7 +230,7 @@ const STARTER_PLUGINS = [
   { id: randomUUID(), name: 'explain', description: 'Explain something simply, with an example', prompt: 'Explain this step by step, in simple words, with one concrete example:\n\n{{input}}', enabled: true },
 ];
 let plugins = await loadJson('plugins.json', STARTER_PLUGINS);
-const RESERVED_COMMANDS = new Set(['theme', 'workspace', 'model', 'settings', 'new', 'learn', 'memory', 'init', 'context']);
+const RESERVED_COMMANDS = new Set(['theme', 'workspace', 'model', 'settings', 'new', 'learn', 'learn-skill', 'memory', 'init', 'context']);
 
 // Folders the model may work in from every chat, as Claude Code may in its trusted folders.
 // Reads need no approval; edits, commands and secret-looking files still ask.
@@ -1336,7 +1338,7 @@ async function workerAttempt({ candidate, part, request, note, signal, access, t
       }
       return null;
     };
-    const { messages } = fitMessages({ system, messages: toModelMessages(history, new Map(), { pageQuery: query }), size });
+    const { messages } = fitMessages({ system, messages: toModelMessages(history, new Map(), { pageQuery: query }), size, ratio: JOB_FIT_RATIO });
     for await (const chunk of provider.stream({ system, messages, model: candidate.model, effort: 'low', signal: AbortSignal.any([signal, stop.signal]), onUsage })) {
       if (typeof chunk !== 'string') continue;
       raw = take(markers.feed(chunk));
@@ -1457,6 +1459,8 @@ function chatMemory(folder) {
   });
 }
 
+const sessionMemCache = new Map(); // chat.id -> { workspace, block }, kept out of chats.json and frozen per chat for prompt-cache stability.
+
 // Builds the system prompt for a chat, in named parts so /context can show where it goes.
 // compact: for a provider with a small token limit (Groq's free tier: 8,000 a minute). It keeps
 // the core, the tools and the user's own CLAUDE.md sections, and leaves out the orchestrator part
@@ -1486,15 +1490,29 @@ async function composeSystem(chat, { unattended = false, access = null, compact 
     unattended,
   };
   const core = buildSystemPrompt(themes, chat.theme, options);
+  // Freeze session memory per chat+workspace on first load so the system prompt stays stable (preserving prompt cache).
+  let sessionMemBlock = '';
+  if (!unattended && !compact && chat.workspace) {
+    const cached = sessionMemCache.get(chat.id);
+    if (!cached || cached.workspace !== chat.workspace) {
+      const sessionMem = await readSessionMemory(dataPath('session-memory'), chat.workspace);
+      const block = sessionMemoryPrompt(sessionMem);
+      sessionMemCache.set(chat.id, { workspace: chat.workspace, block });
+      sessionMemBlock = block;
+    } else {
+      sessionMemBlock = cached.block;
+    }
+  }
+  const modeAndContext = unattended ? '' : modePrompt(modeOf(chat)) + contextPrompt(contextOf(chat));
   const parts = {
     connectors: describeConnectors(connectorTools).length,
-    memory: memoryPrompt(memory).length,
+    memory: memoryPrompt(memory).length + sessionMemBlock.length,
     ponytail: ponytail.length,
-    mode: unattended ? 0 : modePrompt(modeOf(chat)).length,
+    mode: modeAndContext.length,
     agents: access[0] ? agentsPrompt(agents, teamChains()).length : 0,
   };
   parts.core = core.length - parts.connectors - parts.agents;
-  return { text: core + memoryPrompt(memory) + ponytail + (unattended ? '' : modePrompt(modeOf(chat))), parts };
+  return { text: core + memoryPrompt(memory) + sessionMemBlock + ponytail + modeAndContext, parts };
 }
 
 async function runTurn(req, res, chat, body, { unattended = false } = {}) {
@@ -1683,10 +1701,18 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
     // Long pages are trimmed for the model (the user still sees them whole), and the request is fitted
     // to this model's context: the oldest history goes first, then old tool results shrink.
     const asked = chat.messages.findLast((m) => m.role === 'user')?.parts.filter((p) => p.t === 'text').map((p) => p.text).join(' ') ?? '';
+    const jobBlock = await jobChecklistBlock();
+    const fitRatio = fitRatioFor({ hasJob: !!jobBlock, multiFile: !!(chat.workspace && chat.messages.length >= 6) });
+    let modelMsgs = toModelMessages(chat.messages, files, { trimOld: !!settings.saveTokens, trimWithin: !!settings.saveTokens, pageQuery: asked, markRequest: true });
+    if (approvePlan || (jobBlock && modelMsgs.length > 10)) {
+      const compacted = compactBoundaryMessages(modelMsgs, { keepRecent: 6, summary: jobBlock ? 'Active job phase boundary.' : 'Plan approved.' });
+      if (compacted.compacted) modelMsgs = compacted.messages;
+    }
     const messages = fitMessages({
       system,
-      messages: withExtraContext(toModelMessages(chat.messages, files, { trimOld: !!settings.saveTokens, trimWithin: !!settings.saveTokens, pageQuery: asked, markRequest: true }), teamBlock, handoffBlock, await jobChecklistBlock(), ...(wrapUp ? [WRAP_UP_NOTE] : [])),
+      messages: withExtraContext(modelMsgs, teamBlock, handoffBlock, jobBlock, ...(wrapUp ? [WRAP_UP_NOTE] : [])),
       size: await modelContext(provider.id, model),
+      ratio: fitRatio,
     }).messages;
     const take = (events) => {
       for (const event of events) {
@@ -1695,8 +1721,8 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
       }
       return null;
     };
-    // Codex: effort picks the model, so the variant that ran is kept on the turn for its route line.
-    const onModel = (name) => { if (provider.id === 'codex') { turn.wire = name; emit({ type: 'wire', model: name }); } };
+    // Codex & Antigravity: effort picks the model variant, so the concrete slug is kept on the turn for its route line.
+    const onModel = (name) => { if (provider.id === 'codex' || provider.id === 'antigravity') { turn.wire = name; emit({ type: 'wire', model: name }); } };
     for await (const chunk of provider.stream({ system, messages, model, signal, effort, fast, onNotice, onUsage, onModel })) {
       // Thinking skips the marker parser, so words in it can't trigger a tool or a theme.
       if (typeof chunk !== 'string') {
@@ -2006,6 +2032,13 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
     if (!turn.parts.length) chat.messages.splice(chat.messages.indexOf(turn), 1);
     chat.updated = Date.now();
     await save();
+    if (chat.workspace && chat.messages.length >= 2 && !errored) {
+      const fallback = buildSessionSummaryFallback(chat.messages);
+      if (fallback) {
+        void writeSessionMemory(dataPath('session-memory'), chat.workspace, fallback)
+          .catch((err) => console.error('Session memory save failed:', err.message));
+      }
+    }
     // In a job chat the server decides what comes next: the review, or the next round (see jobFollowUp).
     if (!unattended) {
       void jobFollowUp(chat, { aborted: abort.signal.aborted, errored, auto: body.auto === true, toolCalls: turn.parts.filter((p) => p.t === 'tool' && !p.agent).length, usage: turn.usage, model: `${turn.provider}:${turn.model}` })
@@ -2364,6 +2397,28 @@ async function route(req, res) {
       }
     } catch (err) { return sendJson(res, 502, { ok: false, error: String(err.message ?? err).slice(0, 200) }); }
     return sendJson(res, 200, { ok: true, text: reply, usage });
+  }
+
+  // Save an approved reusable skill (/learn-skill) to Claude Code and Antigravity's migrated-settings plugin.
+  if (segments[0] === 'learn-skill' && segments.length === 1 && req.method === 'POST') {
+    const body = await readJson(req);
+    const agySkills = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'migrated-settings', 'skills');
+    const agyTarget = await stat(agySkills).then((s) => (s.isDirectory() ? agySkills : null), () => null);
+    try {
+      const saved = await saveLearnedSkill({
+        name: body.name,
+        description: body.description,
+        body: body.body,
+        claudeHome: path.join(os.homedir(), '.claude'),
+        agyPluginSkillsDir: agyTarget,
+      });
+      await scanSkills().catch(() => {});
+      return sendJson(res, 200, { ok: true, ...saved });
+    } catch (err) {
+      const msg = String(err.message ?? err);
+      const isClientErr = /must be strings|required|exceeds|Invalid|already exists|Refusing/i.test(msg);
+      return sendJson(res, isClientErr ? 400 : 500, { error: msg });
+    }
   }
 
   // ------------------------------------------------ connectors
@@ -2765,6 +2820,8 @@ async function route(req, res) {
     if (typeof body.title === 'string' && body.title.trim()) chat.title = body.title.trim().slice(0, 80);
     if (typeof body.pinned === 'boolean') chat.pinned = body.pinned;
     if (typeof body.study === 'boolean') chat.study = body.study;
+    if (body.context === null || body.context === '') delete chat.context;
+    else if (CONTEXT_PRESETS.includes(body.context)) chat.context = body.context;
     if (body.team === 'auto' || body.team === 'off') chat.team = body.team;
     if (body.projectId === null) delete chat.projectId;
     else if (projects.some((p) => p.id === body.projectId)) chat.projectId = body.projectId;
