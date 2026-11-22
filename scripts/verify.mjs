@@ -94,7 +94,7 @@ function run(cmd, args) {
 
 function checkSyntax() {
   const files = [];
-  for (const d of ['lib', 'public', 'scripts', 'eval', 'test']) walk(join(ROOT, d), files);
+  for (const d of ['lib', 'server', 'public', 'scripts', 'eval', 'test']) walk(join(ROOT, d), files);
   files.push(join(ROOT, 'server.js'));
   const failed = [];
   for (const f of files) {
