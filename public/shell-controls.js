@@ -15,7 +15,6 @@ const CONTEXT_INFO = {
   review: { label: 'Review', desc: 'Find bugs & risks' },
   research: { label: 'Research', desc: 'Explore & compare' },
 };
-const CONTEXT_CYCLE = [null, 'dev', 'review', 'research'];
 
 const SIDE_RANGE = [180, 480];
 const PANEL_RANGE = [280, 900];
@@ -69,6 +68,8 @@ export function createShellControls({
     try {
       const updated = await api(`chats/${state.chat.id}`, { method: 'PATCH', body: { workspace: value } });
       state.chat.workspace = updated.workspace;
+      if (updated.verifyCmd) state.chat.verifyCmd = updated.verifyCmd;
+      else delete state.chat.verifyCmd;
       const entry = state.chats.find((c) => c.id === state.chat.id);
       if (entry) entry.workspace = updated.workspace;
       renderWorkspace();
@@ -127,20 +128,123 @@ export function createShellControls({
     }
   }
 
+  let saveDefTimer = null;
+
   function renderModeMenu() {
+    clearTimeout(saveDefTimer);
+    saveDefTimer = null;
     const menu = $('mode-menu');
+    const focusKey = menu.contains(document.activeElement) ? document.activeElement?.dataset?.focusKey ?? null : null;
     const current = chatMode();
+    const defMode = state.settings?.defaultMode ?? 'ask';
     menu.replaceChildren(...Object.entries(MODE_INFO).map(([mode, info]) => {
-      const row = el('button', { type: 'button', className: 'menu-row mode-row' },
+      const row = el('button', { type: 'button', className: 'menu-row mode-row', title: info.desc },
         el('span', { className: 'mode-dot', title: '' }),
-        el('span', { className: 'mode-text' }, el('span', { className: 'menu-label', textContent: info.label }), el('span', { className: 'mode-desc', textContent: info.desc })),
+        el('span', { className: 'menu-label', textContent: info.label }),
+        ...(mode === defMode ? [el('span', { className: 'mode-def', textContent: 'def', title: 'Default for new chats' })] : []),
         el('span', { className: 'menu-check', textContent: mode === current ? '✓' : '' }));
       row.dataset.mode = mode;
+      row.dataset.focusKey = `mode:${mode}`;
       row.setAttribute('role', 'menuitemradio');
       row.setAttribute('aria-checked', mode === current);
       row.onclick = () => { closeModeMenu(); setMode(mode); };
       return row;
-    }), contextRow(), teamRow(), verifyRow(), el('p', { className: 'menu-note', textContent: 'Shift+Tab switches modes.' }));
+    }), compactControls(), defaultFooter());
+    if (focusKey) {
+      const target = menu.querySelector(`[data-focus-key="${CSS.escape(focusKey)}"]`) ?? menu.querySelector('[aria-checked="true"]');
+      target?.focus();
+    }
+  }
+
+  function compactControls() {
+    const curCtx = chatContextPreset();
+    const curTeam = chatTeam();
+    const curVerify = chatVerifyCmd();
+    const pills = (group, items, active, onPick) => el('span', { className: 'mode-pills' }, ...items.map(([val, label, title]) => {
+      const b = el('button', { type: 'button', className: `mode-pill${active === val ? ' on' : ''}`, textContent: label, title: title ?? label });
+      b.dataset.focusKey = `${group}:${val ?? 'off'}`;
+      b.setAttribute('aria-pressed', String(active === val));
+      b.onclick = () => onPick(val);
+      return b;
+    }));
+    const ctxRow = el('div', { className: 'mode-compact-row' },
+      el('span', { className: 'mode-compact-label', textContent: 'Context' }),
+      pills('ctx', [[null, 'Off', 'No focus preset'], ['dev', 'Dev', 'Build & test code'], ['review', 'Review', 'Find bugs & risks'], ['research', 'Research', 'Explore & compare']], curCtx, setContext));
+    const teamRow = el('div', { className: 'mode-compact-row' },
+      el('span', { className: 'mode-compact-label', textContent: 'Team' }),
+      pills('team', [['auto', 'Auto', 'Multiple free models split work'], ['off', 'Off', 'Single model answers']], curTeam, setTeam));
+    const shortVerify = curVerify && curVerify.length > 18 ? `${curVerify.slice(0, 17)}…` : curVerify;
+    const verifyBtn = el('button', {
+      type: 'button',
+      className: `mode-pill${curVerify ? ' on' : ''}`,
+      textContent: shortVerify ?? 'Off',
+      title: curVerify ? `Auto-runs "${curVerify}" after edits. Click to edit.` : 'Click to set a verify command',
+      onclick: () => { closeModeMenu(); setVerifyCmd(undefined); },
+    });
+    verifyBtn.dataset.focusKey = 'verify:set';
+    verifyBtn.setAttribute('aria-pressed', String(!!curVerify));
+    const clearBtn = el('button', {
+      type: 'button',
+      className: 'mode-pill',
+      textContent: '×',
+      title: 'Turn verify off',
+      'aria-label': 'Turn verify off',
+      onclick: () => setVerifyCmd(null),
+    });
+    clearBtn.dataset.focusKey = 'verify:clear';
+    const verifyActions = el('span', { className: 'mode-pills' }, verifyBtn, ...(curVerify ? [clearBtn] : []));
+    const verifyRow = el('div', { className: 'mode-compact-row' },
+      el('span', { className: 'mode-compact-label', textContent: 'Verify' }),
+      verifyActions);
+    return el('div', { className: 'mode-compact-group' }, ctxRow, teamRow, verifyRow);
+  }
+
+  function defaultsMatch() {
+    const s = state.settings ?? {};
+    return (s.defaultMode ?? 'ask') === chatMode()
+      && (s.defaultContext ?? null) === chatContextPreset()
+      && (s.defaultTeam ?? 'auto') === chatTeam()
+      && (s.defaultVerifyCmd?.trim() || null) === chatVerifyCmd();
+  }
+
+  async function saveAsDefaults(btn) {
+    const nextMode = chatMode();
+    if (nextMode === 'bypass' && (state.settings?.defaultMode ?? 'ask') !== 'bypass') {
+      if (!confirm('Save Bypass permissions as the default for all new chats?\n\nEvery new chat will run edits and commands without asking.')) return;
+    }
+    btn.disabled = true;
+    const patch = {
+      defaultMode: nextMode,
+      defaultContext: chatContextPreset(),
+      defaultTeam: chatTeam(),
+      defaultVerifyCmd: chatVerifyCmd() ?? '',
+    };
+    try {
+      const updated = await api('settings', { method: 'PATCH', body: patch });
+      Object.assign(state.settings, updated);
+      btn.textContent = 'Saved ✓';
+      clearTimeout(saveDefTimer);
+      saveDefTimer = setTimeout(() => { saveDefTimer = null; if (!$('mode-menu').hidden) renderModeMenu(); }, 900);
+    } catch (err) {
+      btn.disabled = false;
+      showFatal(err);
+    }
+  }
+
+  function defaultFooter() {
+    const matched = defaultsMatch();
+    const saveBtn = el('button', {
+      type: 'button',
+      className: `mode-save-def${matched ? ' matched' : ''}`,
+      textContent: matched ? 'Default ✓' : 'Save as default',
+      title: 'Use current Mode, Context, Team, and Verify as defaults for new chats',
+      disabled: matched,
+    });
+    saveBtn.dataset.focusKey = 'def:save';
+    saveBtn.onclick = () => saveAsDefaults(saveBtn);
+    return el('div', { className: 'mode-footer' },
+      el('span', { className: 'mode-hint', textContent: 'Shift+Tab cycles' }),
+      saveBtn);
   }
 
   async function setContext(value) {
@@ -159,18 +263,6 @@ export function createShellControls({
     }
   }
 
-  function contextRow() {
-    const cur = chatContextPreset();
-    const next = CONTEXT_CYCLE[(CONTEXT_CYCLE.indexOf(cur) + 1) % CONTEXT_CYCLE.length];
-    const label = cur ? `Context: ${CONTEXT_INFO[cur].label}` : 'Context: Off';
-    const desc = next ? `Click for ${CONTEXT_INFO[next].label}` : 'Click to clear';
-    const row = el('button', { type: 'button', className: 'menu-row team-row', title: 'Focus preset added to the system prompt: Dev, Review, Research, or Off.' },
-      el('span', { className: 'menu-label', textContent: label }),
-      el('span', { className: 'mode-desc', textContent: desc }));
-    row.onclick = () => setContext(next);
-    return row;
-  }
-
   const chatTeam = () => (state.chat?.team === 'off' ? 'off' : 'auto');
   async function setTeam(value) {
     if (!state.chat || value === chatTeam()) return;
@@ -186,21 +278,15 @@ export function createShellControls({
     }
   }
 
-  function teamRow() {
-    const row = el('button', { type: 'button', className: 'menu-row team-row', title: 'Auto: when a request has separate parts, several free models work on them at once. Off: one model answers.' },
-      el('span', { className: 'menu-label', textContent: `Team: ${chatTeam() === 'off' ? 'Off' : 'Auto'}` }),
-      el('span', { className: 'mode-desc', textContent: chatTeam() === 'off' ? 'Click for Auto' : 'Click for Off' }));
-    row.onclick = () => setTeam(chatTeam() === 'off' ? 'auto' : 'off');
-    return row;
-  }
-
   async function setVerifyCmd(value) {
     if (!state.chat) return;
     let next = value;
     if (next === undefined) {
       const entered = prompt('Command to auto-run after file edits (leave empty to turn off):', chatVerifyCmd() ?? '');
       if (entered === null) return;
-      next = entered.trim() || null;
+      next = entered.trim().slice(0, 300) || null;
+    } else if (typeof next === 'string') {
+      next = next.trim().slice(0, 300) || null;
     }
     const previous = state.chat.verifyCmd ?? null;
     if (next) state.chat.verifyCmd = next;
@@ -216,16 +302,6 @@ export function createShellControls({
     }
   }
 
-  function verifyRow() {
-    const cur = chatVerifyCmd();
-    const short = cur && cur.length > 22 ? `${cur.slice(0, 21)}…` : cur;
-    const row = el('button', { type: 'button', className: 'menu-row team-row', title: cur ? `Auto-runs "${cur}" after edits (up to 3 fix retries). Click to change or clear.` : 'Auto-run a test or check command after file edits, and let the model fix failures automatically.' },
-      el('span', { className: 'menu-label', textContent: cur ? `Verify: ${short}` : 'Verify: Off' }),
-      el('span', { className: 'mode-desc', textContent: cur ? 'Click to change' : 'Click to set' }));
-    row.onclick = () => { closeModeMenu(); setVerifyCmd(undefined); };
-    return row;
-  }
-
   function openModeMenu() {
     renderModeMenu();
     $('mode-menu').hidden = false;
@@ -233,6 +309,8 @@ export function createShellControls({
     $('mode-menu').querySelector('[aria-checked="true"]')?.focus();
   }
   function closeModeMenu() {
+    clearTimeout(saveDefTimer);
+    saveDefTimer = null;
     $('mode-menu').hidden = true;
     $('mode-button').setAttribute('aria-expanded', 'false');
   }
@@ -242,7 +320,12 @@ export function createShellControls({
     const rows = [...$('mode-menu').querySelectorAll('.mode-row')];
     const at = rows.indexOf(document.activeElement);
     if (e.key === 'Escape') { e.preventDefault(); closeModeMenu(); $('mode-button').focus(); }
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); rows[(at + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]?.focus(); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!rows.length) return;
+      const next = at === -1 ? (e.key === 'ArrowDown' ? 0 : rows.length - 1) : (at + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+      rows[next]?.focus();
+    }
   });
   document.addEventListener('pointerdown', (e) => {
     if (!$('mode-menu').hidden && !$('mode-menu').contains(e.target) && !$('mode-button').contains(e.target)) closeModeMenu();

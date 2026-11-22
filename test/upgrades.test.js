@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import { extractTurnCheckpoint, findUndoTarget, restoreCheckpoint } from '../lib/checkpoints.js';
 import { isParallelReadCall, toModelMessages, PARALLEL_READ_TOOLS, MAX_PARALLEL_READS } from '../lib/markers.js';
 import { buildRepoMap, extractSymbols, repoMapPrompt } from '../lib/repomap.js';
+import { mergeSettings } from '../lib/settings.js';
 import { resolveInside, ToolError } from '../lib/tools.js';
 
 describe('Upgrade 1: Parallel Read-Only Tool Calls', () => {
@@ -195,5 +196,30 @@ describe('Upgrade 3: File Checkpoints and /undo', () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Compact Mode Menu Defaults', () => {
+  it('validates and preserves defaultMode, defaultContext, defaultTeam, and defaultVerifyCmd', () => {
+    const themeIds = new Set(['ember']);
+    const s = mergeSettings({}, {
+      defaultMode: 'acceptEdits',
+      defaultContext: 'dev',
+      defaultTeam: 'off',
+      defaultVerifyCmd: 'npm test',
+    }, themeIds);
+    assert.equal(s.defaultMode, 'acceptEdits');
+    assert.equal(s.defaultContext, 'dev');
+    assert.equal(s.defaultTeam, 'off');
+    assert.equal(s.defaultVerifyCmd, 'npm test');
+
+    const bad = mergeSettings(s, {
+      defaultContext: 'invalid',
+      defaultTeam: 'invalid',
+      defaultVerifyCmd: 'x'.repeat(301),
+    }, themeIds);
+    assert.equal(bad.defaultContext, 'dev');
+    assert.equal(bad.defaultTeam, 'off');
+    assert.equal(bad.defaultVerifyCmd, 'npm test');
   });
 });

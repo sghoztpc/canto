@@ -33,12 +33,16 @@ export function createChatRoutes(ctx) {
 
     if (segments.length === 1 && req.method === 'POST') {
       const body = await readJson(req);
+      const settings = getSettings();
       const chat = {
         id: randomUUID(), title: 'New chat', pinned: false, updated: Date.now(), messages: [],
         theme: themeIds.has(body.theme) ? body.theme : 'ember',
         provider: typeof body.provider === 'string' ? body.provider : null,
         model: typeof body.model === 'string' ? body.model : null,
-        workspace: null, mode: getSettings().defaultMode,
+        workspace: null, mode: settings.defaultMode,
+        ...(settings.defaultContext ? { context: settings.defaultContext } : {}),
+        ...(settings.defaultTeam === 'off' ? { team: 'off' } : {}),
+        ...(settings.defaultVerifyCmd?.trim() ? { verifyCmd: settings.defaultVerifyCmd.trim() } : {}),
       };
       if (typeof body.workspace === 'string' && body.workspace) {
         try {
@@ -285,7 +289,7 @@ export function createChatRoutes(ctx) {
         if (chat.busy) return sendJson(res, 409, { error: 'Wait for the current reply to finish.' });
         try {
           const nextWorkspace = body.workspace === null ? null : await validateWorkspace(body.workspace);
-          if (nextWorkspace !== chat.workspace) delete chat.verifyCmd;
+          if (chat.workspace && nextWorkspace !== chat.workspace) delete chat.verifyCmd;
           chat.workspace = nextWorkspace;
         } catch (err) {
           if (!(err instanceof ToolError)) throw err;
@@ -310,7 +314,7 @@ export function createChatRoutes(ctx) {
       if (themeIds.has(body.theme)) { chat.theme = body.theme; chat.frost = body.frost === true; }
       if (providers[body.provider] && typeof body.model === 'string') { chat.provider = body.provider; chat.model = body.model; }
       await save();
-      return sendJson(res, 200, summary(chat));
+      return sendJson(res, 200, { ...summary(chat), verifyCmd: chat.verifyCmd ?? null });
     }
 
     if (req.method === 'DELETE') {
