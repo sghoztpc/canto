@@ -942,3 +942,197 @@ body.autohide-top #side-panel { top: 0; }
 .blocker-button:disabled { opacity: .5; }
 .blocker-status { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
 .blocker-status.error { color: #e5484d; }
+
+/* Compact ADHD-friendly usage popover */
+#usage-panel { width: 310px; padding: 4px 10px 8px; }
+.lim-compact { padding: 7px 0; gap: 4px; }
+.lim-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.lim-tile { display: grid; gap: 4px; padding: 7px 8px; border-radius: 8px; background: var(--hover); border: 1px solid var(--line); }
+.lim-tile.high { border-color: color-mix(in srgb, #d9534f 45%, var(--line)); }
+.lim-tile.warn { border-color: color-mix(in srgb, #e0a43a 45%, var(--line)); }
+.lim-tile-name { font-size: 11.5px; color: var(--muted); font-weight: 550; }
+.lim-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lim-sub.warn { color: #e0a43a; font-weight: 550; }
+.lim-more { margin-top: 2px; }
+.lim-more > summary { cursor: pointer; font-size: 11.5px; color: var(--muted); user-select: none; list-style: none; }
+.lim-more > summary::before { content: '\25B8 '; }
+.lim-more[open] > summary::before { content: '\25BE '; }
+.lim-more > summary:hover { color: var(--ink); }
+.prov-row { padding: 3.5px 0; }
+.prov-row + .prov-row { border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+.prov-top { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; }
+.prov-tag { font-size: 10px; padding: 0 5px; }
+.prov-left { font-size: 12px; }
+.prov-left.warn { color: #e0a43a; font-weight: 600; }
+.prov-left.high, .prov-left.red { color: #f27a8a; font-weight: 600; }
+.prov-row .lim-track { margin-top: 3px; height: 3px; }
+
+/* Theme-synced usage ring & popover (follows --accent, --bubble, --glass-strong, --ink, --line) */
+:root {
+  --usage-ok: var(--accent);
+  --usage-warn: color-mix(in oklch, var(--accent) 55%, #e6b450);
+  --usage-high: color-mix(in oklch, var(--accent) 35%, #e05260);
+}
+#usage-bubble .usage-rings { filter: drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 30%, transparent)); }
+.ring-track { stroke: color-mix(in srgb, var(--ink) 18%, transparent); }
+.ring-arc, .ring-arc.ok, .chart-line, .lim-fill { stroke: var(--usage-ok); background: var(--usage-ok); }
+.ring-arc.warn, .chart-line.warn, .lim-fill.warn { stroke: var(--usage-warn); background: var(--usage-warn); }
+.ring-arc.high, .chart-line.high, .lim-fill.high { stroke: var(--usage-high); background: var(--usage-high); }
+.ring-arc, .ring-arc.ok, .ring-arc.warn, .ring-arc.high, .chart-line, .chart-line.warn, .chart-line.high { background: none; }
+.lim-num.ok { color: var(--ink); }
+.lim-num.warn, .lim-sub.warn, .prov-left.warn { color: var(--usage-warn); }
+.lim-num.high, .prov-left.high, .prov-left.red { color: var(--usage-high); }
+#usage-panel {
+  background: color-mix(in srgb, var(--bubble) 92%, var(--glass-strong));
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+.lim-tile { background: color-mix(in srgb, var(--hover) 85%, transparent); border-color: var(--line); }
+.lim-tile.warn { border-color: color-mix(in srgb, var(--usage-warn) 50%, var(--line)); }
+.lim-tile.high { border-color: color-mix(in srgb, var(--usage-high) 50%, var(--line)); }
+.lim-track { background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.prov-tag { background: color-mix(in srgb, var(--accent) 18%, var(--hover)); color: var(--ink); }
+
+/* ================================================================
+   UI & ADHD Polish Pack (#1, #2, #4, #5)
+   ================================================================ */
+
+/* #5: Semantic status tokens (theme-aware + WCAG-safe light overrides) */
+:root {
+  --ok: color-mix(in oklch, var(--accent) 30%, #3fa66b);
+  --warn: var(--usage-warn, color-mix(in oklch, var(--accent) 55%, #e6b450));
+  --danger: var(--usage-high, color-mix(in oklch, var(--accent) 35%, #e05260));
+  --info: color-mix(in oklch, var(--accent) 45%, #3b82c4);
+}
+body[data-ui="light"] {
+  --usage-warn: color-mix(in oklch, var(--accent) 35%, #b26b00);
+  --usage-high: color-mix(in oklch, var(--accent) 25%, #c5283d);
+  --ok: #237a4b;
+  --warn: var(--usage-warn);
+  --danger: var(--usage-high);
+  --info: #1f64a8;
+}
+
+/* #1: Theme-synced thin scrollbars (no bright white native Windows scrollbars) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink) 24%, transparent) transparent;
+}
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ink) 24%, transparent);
+  border-radius: 99px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ink) 42%, transparent);
+}
+
+/* #1: Distinct markdown heading hierarchy for fast scanning */
+.text h2 {
+  font-size: 1.24em;
+  font-weight: 680;
+  margin: 16px 0 6px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.text h3 {
+  font-size: 1.11em;
+  font-weight: 640;
+  margin: 13px 0 4px;
+}
+.text h4 {
+  font-size: 1.02em;
+  font-weight: 620;
+  margin: 10px 0 3px;
+}
+
+/* #1: Quiet per-message action bar until hovered, focused, or on the latest message */
+.msg-actions {
+  opacity: 0;
+  transition: opacity .15s var(--ease);
+}
+.msg:hover .msg-actions,
+.msg:focus-within .msg-actions,
+.msg:last-child .msg-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .msg-actions { opacity: 1; }
+}
+
+/* #1: Title bar frosted scrim, wider auto-hide trigger, and visible chat title */
+#titlebar {
+  background: color-mix(in srgb, var(--glass) 76%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
+#chat-title {
+  flex: 0 1 auto;
+  min-width: 60px;
+  max-width: 44%;
+}
+
+/* #5: Wire semantic status tokens into UI status pills, mode dots, and menus */
+[data-mode="acceptEdits"] { --mode: var(--ok); }
+[data-mode="plan"] { --mode: var(--info); }
+[data-mode="bypass"] { --mode: var(--danger); }
+.menu-chip.warn { color: var(--warn); }
+.set-menu-item.danger { color: var(--danger); }
+
+/* #2: Model picker hint room so active model + checkmark stay readable */
+.menu-hint {
+  max-width: 165px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* #4: Settings -> Models left-aligned fallback chains & quiet crew micro-buttons */
+.chip-row {
+  align-items: flex-start;
+}
+.chips {
+  justify-content: flex-start;
+  max-width: 62%;
+}
+.crew-chip .crew-btn {
+  opacity: .22;
+  transition: opacity .14s var(--ease);
+}
+.crew-chip:hover .crew-btn,
+.crew-chip:focus-within .crew-btn {
+  opacity: 1;
+}
+
+/* #5: Keyboard focus visibility, dark <select> options, full-height Settings nav, & narrow composer */
+#composer:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--line));
+}
+.menu-row:focus-visible,
+.folder-option:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.set-select option {
+  background: var(--bubble);
+  color: var(--ink);
+}
+.set-nav {
+  align-self: stretch;
+}
+.set-desc, .set-text {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 420px) {
+  #composer {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  #model-button {
+    max-width: 130px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

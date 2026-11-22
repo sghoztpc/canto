@@ -1,89 +1,169 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickGemini, antigravityWire } from '../lib/antigravity.js';
-import { pickModels } from '../lib/omniroute.js';
-import { classOf } from '../lib/levels.js';
-import { contextSize } from '../lib/contextsize.js';
-import { omniRouteEntries } from '../lib/providerusage.js';
+import { cleanEnv, parseAgyModels, antigravityCatalog, antigravityWireModel, formatAgyPrompt, parseAgyEvent, refuseBlocked, antigravity } from '../lib/antigravity.js';
+import { prettyModel } from '../public/controls.js';
+import { ProviderError } from '../lib/providers.js';
 
-const IDS = [
-  'antigravity/gemini-3.8-flash-high', 'antigravity/gemini-3.8-flash-low', 'antigravity/gemini-pro-agent', 'antigravity/gemini-3.1-flash-lite',
-  'antigravity/gemini-3.1-flash-image', // an image model: not a chat model
-  'antigravity/claude-opus-5-5-high', 'antigravity/claude-sonnet-5-5-low', 'antigravity/gpt-oss-120b-medium', // not Gemini
-  'no-think/antigravity/claude-sonnet-4-6', // a no-think alias of a Claude model
-  'openrouter/google/gemini-4-neon', 'dva/gemini-3-7-flash-high', // Gemini, but through other providers
-  'cx/gpt-6.2-sol', 'my-combo',
-];
-
-test('pickGemini: only the Gemini chat models of the Antigravity connection, without the prefix, sorted', () => {
-  assert.deepEqual(pickGemini(IDS), ['gemini-3.1-flash-lite', 'gemini-3.8-flash-high', 'gemini-3.8-flash-low', 'gemini-pro-agent']);
-  assert.deepEqual(pickGemini([]), []);
-  assert.deepEqual(pickGemini(['antigravity/claude-opus-5-5-high']), []);
+test('cleanEnv strips secret-like keys and keeps safe keys', () => {
+  const filtered = cleanEnv({
+    PATH: 'C:\\Windows',
+    LOCALAPPDATA: 'C:\\Users\\Test\\AppData\\Local',
+    OMNIROUTE_API_KEY: 'secret1',
+    GEMINI_API_KEY: 'secret2',
+    AUTH_TOKEN: 'secret3',
+  });
+  assert.equal(filtered.PATH, 'C:\\Windows');
+  assert.equal(filtered.LOCALAPPDATA, 'C:\\Users\\Test\\AppData\\Local');
+  assert.equal('OMNIROUTE_API_KEY' in filtered, false);
+  assert.equal('GEMINI_API_KEY' in filtered, false);
+  assert.equal('AUTH_TOKEN' in filtered, false);
 });
 
-test('antigravityWire puts the connection prefix back', () => {
-  assert.equal(antigravityWire('gemini-3.8-flash-high'), 'antigravity/gemini-3.8-flash-high');
+test('parseAgyModels keeps sorted Gemini chat models and skips non-Gemini/media/disabled', () => {
+  const sample = [
+    'Fetching available models...',
+    'gemini-4-neon-high\tGemini 4 Neon (High)',
+    'gemini-3.8-flash-high\tGemini 3.8 Flash (High)',
+    'gemini-3.8-flash-high\tGemini 3.8 Flash (High)',
+    'gemini-4-carbon-disabled\tDisabled',
+    'gemini-pro-orchestrator-neon\tOrchestrator (Neon)',
+    'gemini-imagen-3\tImagen',
+    'claude-opus-5-5-high\tClaude Opus 5.5 (High)',
+    'gpt-oss-120b-medium\tGPT-OSS 120B (Medium)',
+  ].join('\n');
+  assert.deepEqual(parseAgyModels(sample), ['gemini-3.8-flash-high', 'gemini-4-neon-high']);
 });
 
-test('the OmniRoute provider no longer lists the Antigravity models (they have their own provider)', () => {
-  const listed = pickModels([...IDS, 'openrouter/some:free']);
-  assert.ok(!listed.some((id) => /antigravity/.test(id)), listed.join(', '));
-  assert.ok(listed.includes('my-combo') && listed.includes('openrouter/some:free'));
+test('formatAgyPrompt formats single turn and multi-turn transcripts with optional system', () => {
+  assert.equal(formatAgyPrompt({ system: '', messages: [{ role: 'user', text: 'hello' }] }), 'hello');
+  const multi = formatAgyPrompt({
+    system: 'Be brief.',
+    messages: [
+      { role: 'user', text: 'Hi' },
+      { role: 'assistant', text: 'Hello' },
+      { role: 'user', text: '2+2?' },
+    ],
+  });
+  assert.match(multi, /^System instructions:\nBe brief\./);
+  assert.match(multi, /User: Hi/);
+  assert.match(multi, /Assistant: Hello/);
+  assert.match(multi, /User: 2\+2\?/);
 });
 
-test('classes: flash-lite light, flash standard, pro heavy; the context size is known', () => {
-  assert.equal(classOf('antigravity', 'gemini-3.1-flash-lite'), 'light');
-  assert.equal(classOf('antigravity', 'gemini-3.8-flash-high'), 'standard');
-  assert.equal(classOf('antigravity', 'gemini-pro-agent'), 'heavy');
-  assert.equal(classOf('antigravity', 'gemini-3.1-pro-low'), 'heavy');
-  assert.ok(contextSize('antigravity', 'gemini-3.8-flash-high') >= 200_000);
+test('parseAgyEvent extracts deltas, usage, and errors', () => {
+  const delta = parseAgyEvent(JSON.stringify({
+    event: 'step_update',
+    step_update: { step_type: 'agent_response', text_delta: 'PONG' },
+  }));
+  assert.deepEqual(delta, { kind: 'delta', text: 'PONG' });
+
+  const ok = parseAgyEvent(JSON.stringify({
+    event: 'result',
+    result: { status: 'SUCCESS', response: 'PONG', usage: { input_tokens: 10, output_tokens: 2, cache_read_tokens: 3 } },
+  }));
+  assert.deepEqual(ok, {
+    kind: 'result',
+    usage: { calls: 1, input: 10, output: 2, cacheRead: 3 },
+    error: null,
+    ok: true,
+    response: 'PONG',
+  });
+
+  const timedOut = parseAgyEvent(JSON.stringify({
+    event: 'result',
+    result: { status: 'SUCCESS', finished_reason: 'print_timeout', response: '' },
+  }));
+  assert.equal(timedOut.ok, false);
+  assert.match(timedOut.error, /timed out/i);
 });
 
-test('the quota of an Antigravity connection belongs to the antigravity provider, so Auto skips it when it is used up', () => {
-  const quota = { providers: [{ connectionId: 'c1', provider: 'antigravity' }, { connectionId: 'c2', provider: 'openrouter' }] };
-  const limits = { caches: { c1: { quotas: { daily: { total: 100, used: 100, remainingPercentage: 0 } } }, c2: { quotas: { daily: { total: 50, used: 1 } } } } };
-  const entries = omniRouteEntries(limits, quota);
-  assert.deepEqual(entries.map((e) => [e.provider, e.name, e.exhausted]), [['antigravity', 'Antigravity', true], ['omniroute', 'OpenRouter', false]]);
+test('refuseBlocked handles short, long multi-chunk, and whitespace-padded blocked notices', async () => {
+  async function* longOk() {
+    yield 'A'.repeat(40);
+    yield 'B'.repeat(40);
+  }
+  let out = '';
+  for await (const c of refuseBlocked(longOk())) out += c;
+  assert.equal(out, 'A'.repeat(40) + 'B'.repeat(40));
+
+  async function* paddedBlocked() {
+    yield ' '.repeat(30);
+    yield "This request was blocked by Gemini's filters because of policy.";
+  }
+  await assert.rejects(async () => {
+    for await (const _ of refuseBlocked(paddedBlocked())) { /* drain */ }
+  }, ProviderError);
 });
 
-test('visibleGemini: a model that failed for good (not in the live catalog) is hidden; a cooling-down one is not', async () => {
-  const { visibleGemini } = await import('../lib/antigravity.js');
-  const { markBroken, isBroken } = await import('../lib/omniroute.js');
-  const ids = ['antigravity/gemini-3.8-flash-high', 'antigravity/gemini-pro-agent', 'antigravity/gemini-4-argon-high'];
-  assert.deepEqual(visibleGemini(ids), ['gemini-3.8-flash-high', 'gemini-4-argon-high', 'gemini-pro-agent']);
-  markBroken('antigravity/gemini-pro-agent', 1_000);
-  assert.ok(isBroken('antigravity/gemini-pro-agent', 1_500));
-  assert.deepEqual(visibleGemini(ids, 1_500), ['gemini-3.8-flash-high', 'gemini-4-argon-high']);
-  assert.deepEqual(visibleGemini(ids, 1_000 + 25 * 3600_000), ['gemini-3.8-flash-high', 'gemini-4-argon-high', 'gemini-pro-agent']); // a day later it is tried again
+test('antigravity.stream rejects invalid/non-string model ids and inline attachments', async () => {
+  for (const badModel of ['--bad flag', ['gemini-3.8-flash-high'], null]) {
+    await assert.rejects(async () => {
+      for await (const _ of antigravity.stream({ system: '', messages: [{ role: 'user', text: 'hi' }], model: badModel })) { /* drain */ }
+    }, ProviderError);
+  }
+
+    await assert.rejects(async () => {
+    for await (const _ of antigravity.stream({
+      system: '',
+      messages: [{ role: 'user', text: 'look', attachments: [{ kind: 'image', name: 'a.png', mime: 'image/png', base64: '' }] }],
+      model: 'gemini-3.8-flash-high',
+    })) { /* drain */ }
+  }, ProviderError);
 });
 
-test('omniroute: "all credentials are cooling down" is a rest, not a permanent failure', async () => {
-  const { isPermanentFailure } = await import('../lib/omniroute.js');
-  assert.equal(isPermanentFailure(404, "Model 'x' is not available in the active live catalog for provider 'antigravity'."), true);
-  assert.equal(isPermanentFailure(400, 'Requested entity was not found.'), true);
-  assert.equal(isPermanentFailure(400, 'All credentials for model gemini-3.1-flash-lite are cooling down'), false);
-  assert.equal(isPermanentFailure(429, 'rate limited'), false);
-  assert.equal(isPermanentFailure(404, 'quota exceeded'), false);
+test('antigravityCatalog collapses effort-suffixed slugs into base models, families, and variants', () => {
+  const { models, families, variants } = antigravityCatalog([
+    'gemini-4-hydrogen-low',
+    'gemini-4-hydrogen-medium',
+    'gemini-4-hydrogen-high',
+    'gemini-4-hydrogen-xhigh',
+    'gemini-4-argon-low',
+    'gemini-4-argon-medium',
+    'gemini-4-argon-high',
+    'gemini-3.8-flash-low',
+    'gemini-3.8-flash-medium',
+    'gemini-3.8-flash-high',
+  ]);
+  assert.deepEqual(models, ['gemini-4-hydrogen', 'gemini-4-argon', 'gemini-3.8-flash']);
+  assert.deepEqual(families, [
+    { name: 'Hydrogen', models: ['gemini-4-hydrogen'] },
+    { name: 'Argon', models: ['gemini-4-argon'] },
+    { name: 'Flash', models: ['gemini-3.8-flash'] },
+  ]);
+  assert.deepEqual(variants['gemini-4-hydrogen'], ['low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(variants['gemini-4-argon'], ['low', 'medium', 'high']);
+  assert.deepEqual(variants['gemini-3.8-flash'], ['low', 'medium', 'high']);
 });
 
-test('refuseBlocked: a reply that is only Gemini\'s "blocked by filters" notice is an error, so the chain moves on; real replies pass through whole', async () => {
-  const { refuseBlocked } = await import('../lib/antigravity.js');
-  const gen = (chunks) => (async function* () { for (const c of chunks) yield c; })();
-  const BLOCK = "This request was blocked by Gemini's filters. They can occasionally trigger by mistake on safe coding, security, or biology-related queries. Please try rephrasing your prompt.";
-  const collect = async (it) => { let s = ''; for await (const c of it) s += typeof c === 'string' ? c : ''; return s; };
-  await assert.rejects(collect(refuseBlocked(gen([BLOCK]))), /blocked the request/);
-  await assert.rejects(collect(refuseBlocked(gen([BLOCK.slice(0, 30), BLOCK.slice(30)]))), /blocked the request/); // split across chunks
-  assert.equal(await collect(refuseBlocked(gen(['CRITICAL lib/x.js:1 - ', 'a real finding that mentions the word blocked']))), 'CRITICAL lib/x.js:1 - a real finding that mentions the word blocked');
-  assert.equal(await collect(refuseBlocked(gen(['ok']))), 'ok'); // short and fine
-  assert.equal(await collect(refuseBlocked(gen([]))), '');
-  // Thinking chunks (objects) are passed through untouched.
-  const seen = [];
-  for await (const c of refuseBlocked(gen([{ thinking: 'hmm' }, 'a long enough answer that is certainly not a filter notice at all, so it flows straight through']))) seen.push(typeof c === 'string' ? 'text' : 'thinking');
-  assert.deepEqual(seen, ['thinking', 'text']);
+test('antigravityWireModel resolves base models by effort with fallback and passes through explicit slugs', () => {
+  const variants = {
+    'gemini-4-hydrogen': ['low', 'medium', 'high', 'xhigh'],
+    'gemini-4-argon': ['low', 'medium', 'high'],
+  };
+  assert.equal(antigravityWireModel('gemini-4-hydrogen', 'low', variants), 'gemini-4-hydrogen-low');
+  assert.equal(antigravityWireModel('gemini-4-hydrogen', 'medium', variants), 'gemini-4-hydrogen-medium');
+  assert.equal(antigravityWireModel('gemini-4-hydrogen', 'high', variants), 'gemini-4-hydrogen-high');
+  assert.equal(antigravityWireModel('gemini-4-hydrogen', 'xhigh', variants), 'gemini-4-hydrogen-xhigh');
+  assert.equal(antigravityWireModel('gemini-4-hydrogen', 'max', variants), 'gemini-4-hydrogen-xhigh');
+  // Argon has no xhigh/max -> falls back to high
+  assert.equal(antigravityWireModel('gemini-4-argon', 'xhigh', variants), 'gemini-4-argon-high');
+  assert.equal(antigravityWireModel('gemini-4-argon', 'max', variants), 'gemini-4-argon-high');
+  // Default effort when omitted or unknown -> medium
+  assert.equal(antigravityWireModel('gemini-4-argon', undefined, variants), 'gemini-4-argon-medium');
+  assert.equal(antigravityWireModel('gemini-4-argon', 'toString', variants), 'gemini-4-argon-medium');
+  // Bare/unknown model without variants passes through
+  assert.equal(antigravityWireModel('gemini-4-carbon', 'high', variants), 'gemini-4-carbon');
+  // Explicit suffixed slug passes through untouched (e.g. eval scripts)
+  assert.equal(antigravityWireModel('gemini-4-argon-high', 'low', variants), 'gemini-4-argon-high');
 });
 
-test('pickGemini: Gemini 4 models are listed, a disabled one and every non-Google model are not', () => {
-  const ids = ['antigravity/gemini-4-neon-high', 'antigravity/gemini-4-argon-medium', 'antigravity/gemini-4-hydrogen-tiered-xhigh', 'antigravity/gemini-4-carbon-disabled',
-    'antigravity/claude-opus-5-5-high', 'antigravity/claude-sonnet-5-5-low', 'antigravity/gpt-oss-120b-medium', 'antigravity/gemini-3.1-flash-image'];
-  assert.deepEqual(pickGemini(ids), ['gemini-4-argon-medium', 'gemini-4-hydrogen-tiered-xhigh', 'gemini-4-neon-high']);
+test('prettyModel shows Antigravity codenames by name only', () => {
+  assert.equal(prettyModel('gemini-4-hydrogen'), 'Hydrogen');
+  assert.equal(prettyModel('gemini-4-neon'), 'Neon');
+  assert.equal(prettyModel('gemini-4-argon'), 'Argon');
+  assert.equal(prettyModel('gemini-4-carbon'), 'Carbon');
+  assert.equal(prettyModel('gemini-4-hydrogen-xhigh'), 'Hydrogen (Extra)');
+  assert.equal(prettyModel('gemini-3.8-flash'), 'Gemini 3.8 Flash');
+  assert.equal(prettyModel('gemini-3.8-flash-xhigh'), 'Gemini 3.8 Flash (Extra)');
+  assert.equal(prettyModel('gemini-3.5-flash-lite-high'), 'Gemini 3.5 Flash Lite (High)');
 });

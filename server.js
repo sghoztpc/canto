@@ -58,7 +58,7 @@ import { loadMemory, memoryPrompt, memorySummary } from './lib/memory.js';
 import { spawn } from 'node:child_process';
 import { omniroute, setOmniRouteKeyFile, hasOmniRouteKey, saveOmniRouteKey, omniRouteAccess } from './lib/omniroute.js';
 import { codex } from './lib/codex.js';
-import { antigravity } from './lib/antigravity.js';
+import { antigravity, getAntigravityUsage } from './lib/antigravity.js';
 import { readProviderUsage, FREE_PROVIDERS } from './lib/providerusage.js';
 import { ponytailApplies, ponytailPrompt, ponytailSkills } from './lib/ponytail.js';
 
@@ -159,7 +159,7 @@ async function refreshProviderUsage() {
     const apis = await apiStore.load();
     const deepseek = apis.find((c) => c.id === 'deepseek');
     const keyless = apis.filter((c) => PRESETS[c.preset]?.keyless && !PRESETS[c.preset]?.keyOptional).map((c) => c.name.replace(/\s*\(free\)$/i, ''));
-    providerUsage = { at: Date.now(), list: await readProviderUsage({ omniBase: omni?.base, omniKey: omni?.key, deepseek, keyless, rateLimits: getRateLimits() }) };
+    providerUsage = { at: Date.now(), list: await readProviderUsage({ omniBase: omni?.base, omniKey: omni?.key, deepseek, keyless, rateLimits: getRateLimits(), antigravity: getAntigravityUsage() }) };
   } catch (err) { console.error('Could not read provider usage:', err.message); }
 }
 refreshProviderUsage();
@@ -2000,7 +2000,7 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
   } finally {
     clearTimeout(teamTimer);
     chat.busy = false;
-    if (Date.now() - providerUsage.at > 60_000) refreshProviderUsage(); // New limits (Groq's headers, a balance) show soon.
+    if (turn.provider === 'antigravity' || Date.now() - providerUsage.at > 60_000) refreshProviderUsage(); // New limits (Groq's headers, a balance, direct Antigravity) show soon.
     runningTurns.delete(chat.id);
     // Keep partial replies, so stopping a long answer does not lose it.
     if (!turn.parts.length) chat.messages.splice(chat.messages.indexOf(turn), 1);

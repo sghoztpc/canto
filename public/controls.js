@@ -24,6 +24,18 @@ export function prettyModel(id) {
   if (id === 'auto') return 'Auto';
   const codex = /^gpt-(\d+(?:\.\d+)*)-(astra|sol|terra|luna)$/.exec(id); // A Codex model: gpt-6.2-astra reads "Astra 6.2".
   if (codex) return `${codex[2][0].toUpperCase()}${codex[2].slice(1)} ${codex[1]}`;
+  // Antigravity Gemini models: codenames show by name only ("Hydrogen"), others title-cased; trailing effort suffix formats as "(High)" / "(Extra)".
+  const agEffort = /^gemini-.+?-(low|medium|high|xhigh|max)$/.exec(id);
+  const agBase = agEffort ? id.slice(0, -(agEffort[1].length + 1)) : id;
+  const agSuffix = agEffort ? ` (${agEffort[1] === 'xhigh' ? 'Extra' : agEffort[1][0].toUpperCase() + agEffort[1].slice(1)})` : '';
+  const agCodename = /^gemini-\d+(?:\.\d+)*-([a-z]+)$/.exec(agBase);
+  if (agCodename && !/^(flash|pro|lite|ultra|nano)$/.test(agCodename[1])) {
+    return `${agCodename[1][0].toUpperCase()}${agCodename[1].slice(1)}${agSuffix}`;
+  }
+  if (agEffort) {
+    const baseLabel = agBase.split('-').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+    return `${baseLabel}${agSuffix}`;
+  }
   if (id.includes('/')) return id.split('/').at(-1).replace(/:free$/, ''); // An OmniRoute model.
   return id.split('-').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }
@@ -68,7 +80,7 @@ export function effectiveEffort(provider, effort) {
 // ---------------------------------------------------------------- model menu
 
 export function createModelMenu({ button, menu, getProviders, getSelection, select, getSettings, updateSettings, openSettings, getUsage, loadUsage, onClose }) {
-  let flyout = null; // 'effort', 'omniroute', 'codex', 'prov:<id>' or null.
+  let flyout = null; // 'effort', 'omniroute', 'codex', 'antigravity', 'prov:<id>' or null.
   let hoverTimer = null;
   // Closing a panel redraws the rows, and a resting mouse then counts as hovering the new
   // one. So after Esc, hover waits until the mouse really moves.
@@ -192,6 +204,43 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
     return panel;
   }
 
+  // Antigravity: one row per family (its newest version, name only), older versions under More — same pattern as Codex.
+  function antigravityPanel() {
+    const p = provider('antigravity');
+    if (!p?.models?.length) return null;
+    const panel = el('div', { className: 'menu-panel flyout scrolling' });
+    panel.setAttribute('role', 'menu');
+    panel.setAttribute('aria-label', 'Antigravity models');
+    panel.append(el('button', { type: 'button', className: 'menu-back', textContent: '‹ Back', onclick: () => openFlyout(null) }));
+    panel.append(el('p', { className: 'menu-heading', textContent: 'Antigravity' }));
+    const sel = getSelection();
+    const isAgCurrent = (model) => {
+      if (sel.provider !== 'antigravity') return false;
+      const curBase = String(sel.model ?? '').replace(/-(low|medium|high|xhigh|max)$/, '');
+      return curBase === model;
+    };
+    const add = (model, label) => {
+      const item = { provider: 'antigravity', model };
+      panel.append(row({
+        label, title: model, role: 'menuitemradio', checked: isAgCurrent(model),
+        after: isAgCurrent(model) ? checkMark() : null, onClick: () => pickModel(item),
+      }));
+    };
+    const families = p.families ?? [];
+    if (families.length) {
+      for (const f of families) add(f.models[0], f.name);
+      const older = families.flatMap((f) => f.models.slice(1));
+      if (older.length) {
+        panel.append(el('p', { className: 'menu-heading', textContent: 'More' }));
+        for (const m of older) add(m, prettyModel(m));
+      }
+    } else {
+      for (const model of p.models) add(model, prettyModel(model));
+    }
+    panel.append(el('p', { className: 'menu-note', textContent: 'Your Google Antigravity account, directly through agy CLI. The Effort setting picks the variant (for example gemini-4-hydrogen-high).' }));
+    return panel;
+  }
+
   function apiPanel(id) {
     const p = provider(id);
     if (!p) return null;
@@ -253,6 +302,7 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
         onClick: () => pickModel(item), onHover: () => hoverFlyout(null),
       }));
     });
+    main.append(el('div', { className: 'menu-sep' }));
     // OmniRoute's free models and combos, in a panel of their own, once its key works.
     const omni = provider('omniroute');
     if (omni?.available && omni.models.length) {
@@ -272,6 +322,17 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
         label: 'Codex', title: 'Your Codex plan, through OmniRoute', after: arrow(), popup: 'codex',
         hint: current ? `${prettyModel(current)} ✓` : `${codexFamilies(cx).length} models`,
         onClick: () => openFlyout('codex'), onHover: () => hoverFlyout('codex'),
+      }));
+    }
+
+    // Antigravity (Gemini), directly through the signed-in agy CLI.
+    const ag = provider('antigravity');
+    if (ag?.available && ag.models?.length) {
+      const current = sel.provider === 'antigravity' ? sel.model : null;
+      main.append(row({
+        label: 'Antigravity', title: 'Your Google Antigravity account, directly through agy CLI', after: arrow(), popup: 'antigravity',
+        hint: current ? `${prettyModel(current)} ✓` : `${ag.models.length} model${ag.models.length === 1 ? '' : 's'}`,
+        onClick: () => openFlyout('antigravity'), onHover: () => hoverFlyout('antigravity'),
       }));
     }
 
@@ -317,7 +378,7 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
 
     menu.replaceChildren(main);
     if (flyout) {
-      const panel = flyout === 'effort' ? effortPanel() : flyout === 'omniroute' ? omniPanel() : flyout === 'codex' ? codexPanel() : flyout.startsWith('prov:') ? apiPanel(flyout.slice(5)) : null;
+      const panel = flyout === 'effort' ? effortPanel() : flyout === 'omniroute' ? omniPanel() : flyout === 'codex' ? codexPanel() : flyout === 'antigravity' ? antigravityPanel() : flyout.startsWith('prov:') ? apiPanel(flyout.slice(5)) : null;
       if (panel) {
         panel.onpointerenter = () => clearTimeout(hoverTimer);
         menu.append(panel);
@@ -649,13 +710,14 @@ export function createSettings({ dialog, getProviders, getSettings, updateSettin
     return el('div', { className: 'chain-list' }, ...rows, add);
   }
 
-  // A short name for a chip: "Sonnet 5.5" for Claude, the provider's name for the rest. The
-  // full "provider: model" shows when you hover.
+  // A short, specific name for a chip so repeated providers still show which model is in each slot.
   const chipName = (entry) => {
     const at = entry.indexOf(':');
     const provider = entry.slice(0, at);
     const model = entry.slice(at + 1);
-    return provider === 'claude' && model !== 'auto' ? prettyModel(model) : providerName(provider);
+    if (model === 'auto') return `${providerName(provider).replace(/\s*\(.*\)$/, '')} Auto`;
+    if (provider === 'claude' || provider === 'antigravity' || provider === 'codex') return prettyModel(model);
+    return crewChipName(entry);
   };
   const chipTitle = (entry) => {
     const at = entry.indexOf(':');
@@ -797,7 +859,7 @@ export function createSettings({ dialog, getProviders, getSettings, updateSettin
   // ---- Providers: one compact row each, under a small heading. The server builds the list
   // (GET /api/providers); the long description is only the row's tooltip.
 
-  const PROVIDER_GROUPS = [['claude', 'Claude'], ['free', 'Free'], ['paid', 'Paid'], ['grading', 'Grading']];
+  const PROVIDER_GROUPS = [['claude', 'Claude'], ['antigravity', 'Antigravity'], ['free', 'Free'], ['paid', 'Paid'], ['grading', 'Grading']];
 
   function providerKeyBox(p) {
     const id = p.id.replace(/^api-/, '');

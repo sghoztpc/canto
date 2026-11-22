@@ -477,15 +477,12 @@ SCENES.cappuccino = {
   },
 };
 
-// ---------------------------------------------------------------- Catppuccin
+// ---------------------------------------------------------------- Catppuccin Mocha
 
-// The four official Catppuccin flavours (github.com/catppuccin/palette, MIT licence).
+// Catppuccin Mocha palette (github.com/catppuccin/palette, MIT licence).
 // The scene and sprites are Canto's own; only the colours are Catppuccin's.
 const hex = (value) => [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16));
 const CATPPUCCIN = {
-  latte: { rosewater: '#dc8a78', flamingo: '#dd7878', pink: '#ea76cb', mauve: '#8839ef', red: '#d20f39', maroon: '#e64553', peach: '#fe640b', yellow: '#df8e1d', green: '#40a02b', teal: '#179299', sky: '#04a5e5', sapphire: '#209fb5', blue: '#1e66f5', lavender: '#7287fd', text: '#4c4f69', overlay1: '#8c8fa1', overlay0: '#9ca0b0', surface2: '#acb0be', surface1: '#bcc0cc', surface0: '#ccd0da', base: '#eff1f5', mantle: '#e6e9ef', crust: '#dce0e8' },
-  frappe: { rosewater: '#f2d5cf', flamingo: '#eebebe', pink: '#f4b8e4', mauve: '#ca9ee6', red: '#e78284', maroon: '#ea999c', peach: '#ef9f76', yellow: '#e5c890', green: '#a6d189', teal: '#81c8be', sky: '#99d1db', sapphire: '#85c1dc', blue: '#8caaee', lavender: '#babbf1', text: '#c6d0f5', overlay1: '#838ba7', overlay0: '#737994', surface2: '#626880', surface1: '#51576d', surface0: '#414559', base: '#303446', mantle: '#292c3c', crust: '#232634' },
-  macchiato: { rosewater: '#f4dbd6', flamingo: '#f0c6c6', pink: '#f5bde6', mauve: '#c6a0f6', red: '#ed8796', maroon: '#ee99a0', peach: '#f5a97f', yellow: '#eed49f', green: '#a6da95', teal: '#8bd5ca', sky: '#91d7e3', sapphire: '#7dc4e4', blue: '#8aadf4', lavender: '#b7bdf8', text: '#cad3f5', overlay1: '#8087a2', overlay0: '#6e738d', surface2: '#5b6078', surface1: '#494d64', surface0: '#363a4f', base: '#24273a', mantle: '#1e2030', crust: '#181926' },
   mocha: { rosewater: '#f5e0dc', flamingo: '#f2cdcd', pink: '#f5c2e7', mauve: '#cba6f7', red: '#f38ba8', maroon: '#eba0ac', peach: '#fab387', yellow: '#f9e2af', green: '#a6e3a1', teal: '#94e2d5', sky: '#89dceb', sapphire: '#74c7ec', blue: '#89b4fa', lavender: '#b4befe', text: '#cdd6f4', overlay1: '#7f849c', overlay0: '#6c7086', surface2: '#585b70', surface1: '#45475a', surface0: '#313244', base: '#1e1e2e', mantle: '#181825', crust: '#11111b' },
 };
 const ACCENTS = ['rosewater', 'flamingo', 'pink', 'mauve', 'red', 'maroon', 'peach', 'yellow', 'green', 'teal', 'sky', 'sapphire', 'blue', 'lavender'];
@@ -512,11 +509,7 @@ const SHAPES = {
   star: ['..#..', '.###.', '#####', '.###.', '..#..'],
   paw: ['#.#.#', '.....', '.###.', '#####', '.###.'],
 };
-// One drink per flavour, named after it. The fill colours come from the palette.
 const DRINKS = {
-  latte: { fill: { M: 'lavender', C: 'rosewater' }, mask: ['.CCCCCCCC...', '.MMMMMMMMMM.', '.MMMMMMMM.M.', '.MMMMMMMM.M.', '.MMMMMMMMMM.', '.MMMMMMMM...', '..MMMMMM....'] },
-  frappe: { fill: { S: 'green', W: 'text', K: 'peach', P: 'yellow' }, mask: ['......S.....', '.....S......', '...WWWWW....', '..WWWWWWW...', '.KKKKKKKKK..', '.KKKKKKKKK..', '..PPPPPPP...', '..PPPPPPP...', '..KKKKKKK...', '...KKKKK....'] },
-  macchiato: { fill: { W: 'rosewater', K: 'maroon', C: 'flamingo' }, mask: ['.WWWWWWWWW..', '.WWWWWWWWW..', '.KKKKKKKKK..', '.KKKKKKKKK..', '.CCCCCCCCC..', '..CCCCCCC...', '...CCCCC....'] },
   mocha: { fill: { w: 'text', W: 'rosewater', M: 'mauve' }, mask: ['..w.w.w.....', '.WWWWWWWW...', '.MMMMMMMMMM.', '.MMMMMMMM.M.', '.MMMMMMMM.M.', '.MMMMMMMMMM.', '.MMMMMMMM...', '..MMMMMM....'] },
 };
 
@@ -598,6 +591,163 @@ function catppuccinScene(flavour) {
   };
 }
 for (const flavour of Object.keys(CATPPUCCIN)) SCENES[`catppuccin-${flavour}`] = catppuccinScene(flavour);
+
+// ---------------------------------------------------------------- Tokyo Rain, Rosé Pine Sakura, Nordic Aurora, Amber CRT, E-Ink Study
+
+SCENES['tokyo-rain'] = {
+  backdrop: (ctx, w, h) => paintBackdrop(ctx, w, h, ['#13141f', '#1a1b26', '#222436'], {
+    bands: [[0.14, 0.38, 'rgba(122,162,247,0.18)'], [1, 0.78, 'rgba(187,154,247,0.16)'], [0, 0.2, 'rgba(15,16,24,0.6)']],
+    line: 'rgba(122,162,247,0.09)',
+    dots: 'rgba(169,177,214,0.22)',
+  }),
+  draw(s) {
+    const cyan = [125, 207, 255];
+    const blue = [122, 162, 247];
+    const magenta = [187, 154, 247];
+    const warm = [255, 158, 100];
+    // Diagonal window rain streaks.
+    for (let i = 0; i < 65; i++) {
+      const speed = 1.4 + hash(i, 201) * 1.6;
+      const y = wrap(hash(i, 202) * s.rows + s.t * speed, s.rows);
+      const x = wrap(hash(i, 203) * s.cols - y * 0.25, s.cols);
+      const alpha = 0.22 + hash(i, 204) * 0.45;
+      s.glyph(x, y, i % 3 ? blue : cyan, alpha, i % 4 === 0 ? '·' : '/');
+      if (i % 5 === 0) s.glyph(x + 0.25, y - 1, blue, alpha * 0.55, '·');
+    }
+    // Soft out-of-focus neon streetlamps along the bottom quarter.
+    const lamps = [
+      [0.18, 0.84, 5.5, warm],
+      [0.74, 0.82, 6.5, magenta],
+      [0.88, 0.86, 5.0, cyan],
+    ];
+    for (const [fx, fy, rad, col] of lamps) {
+      const r = Math.max(2, rad * s.S);
+      const pulse = 0.85 + 0.15 * Math.sin(s.t * 0.9 + fx * 10);
+      s.disc(s.cols * fx, s.rows * fy, r, r * 0.75, (_dx, _dy, d) => [col, (1 - d) * 0.42 * pulse, AIRY]);
+    }
+  },
+};
+
+SCENES['rose-sakura'] = {
+  backdrop: (ctx, w, h) => paintBackdrop(ctx, w, h, ['#191724', '#232136', '#2a273f'], {
+    bands: [[0.18, 0.42, 'rgba(234,154,151,0.16)'], [1, 0.8, 'rgba(196,167,231,0.16)'], [0, 0.18, 'rgba(18,16,28,0.55)']],
+    line: 'rgba(144,140,170,0.08)',
+    dots: 'rgba(224,222,244,0.2)',
+  }),
+  draw(s) {
+    const rose = [234, 154, 151];
+    const love = [235, 111, 146];
+    const iris = [196, 167, 231];
+    const gold = [246, 193, 119];
+    // Quiet stars.
+    for (let i = 0; i < 28; i++) {
+      const tw = 0.2 + 0.45 * Math.abs(Math.sin(s.t * 0.5 + i));
+      s.glyph(hash(i, 301) * s.cols, hash(i, 302) * s.rows * 0.65, iris, tw, '.');
+    }
+    // Crescent moon in the upper right.
+    const mx = s.cols * 0.84, my = s.rows * 0.2, mr = Math.max(3, 5.5 * s.S);
+    s.disc(mx, my, mr, mr, (dx, dy, d) => {
+      const inner = (dx + 0.38) * (dx + 0.38) + (dy - 0.18) * (dy - 0.18);
+      if (inner < 0.72) return [gold, 0];
+      return [gold, (1 - d * 0.45) * 0.78, AIRY];
+    });
+    // Slow-drifting sakura petals.
+    const chars = ['*', '·', ',', '.'];
+    for (let i = 0; i < 36; i++) {
+      const fall = 0.28 + hash(i, 303) * 0.32;
+      const y = wrap(hash(i, 304) * s.rows + s.t * fall, s.rows);
+      const sway = Math.sin(s.t * 0.7 + i * 1.3) * 2.4;
+      const x = wrap(hash(i, 305) * s.cols - s.t * 0.22 + sway, s.cols);
+      const col = i % 3 === 0 ? love : i % 2 === 0 ? rose : iris;
+      s.glyph(x, y, col, 0.45 + hash(i, 306) * 0.45, chars[i % chars.length]);
+    }
+  },
+};
+
+SCENES['nordic-aurora'] = {
+  backdrop: (ctx, w, h) => paintBackdrop(ctx, w, h, ['#1b1f27', '#242933', '#2e3440'], {
+    bands: [[0.15, 0.45, 'rgba(136,192,208,0.18)'], [1, 0.76, 'rgba(163,190,140,0.14)'], [0, 0.18, 'rgba(20,24,32,0.55)']],
+    line: 'rgba(136,192,208,0.08)',
+    dots: 'rgba(216,222,233,0.22)',
+  }),
+  draw(s) {
+    const frost = [136, 192, 208];
+    const green = [163, 190, 140];
+    const purple = [180, 142, 173];
+    const pine = [46, 52, 64];
+    // Slow sine-wave aurora curtains across the upper third.
+    for (let c = 0; c < s.cols; c++) {
+      const wave1 = Math.sin(c * 0.09 + s.t * 0.35) * 3.2 + Math.cos(c * 0.04 - s.t * 0.2) * 2.0;
+      const baseR = Math.round(s.rows * 0.24 + wave1);
+      const col = mix(frost, c % 2 ? green : purple, 0.5 + 0.5 * Math.sin(c * 0.06 + s.t * 0.25));
+      for (let h = 0; h < 6; h++) {
+        const alpha = (1 - h / 6) * 0.46;
+        s.tile(c, baseR - h, col, alpha, AIRY);
+      }
+    }
+    // Minimal dark pine silhouettes along the bottom edge.
+    for (let i = 0; i < 14; i++) {
+      const tx = Math.round((0.06 + i * 0.068) * s.cols);
+      const th = Math.max(3, Math.round((4 + (i % 3) * 2) * s.S));
+      for (let r = 0; r < th; r++) {
+        const half = Math.floor((r / th) * 2.5 * s.S);
+        for (let dx = -half; dx <= half; dx++) s.tile(tx + dx, s.rows - th + r, pine, 0.82);
+      }
+    }
+  },
+};
+
+SCENES['amber-crt'] = {
+  backdrop: (ctx, w, h) => paintBackdrop(ctx, w, h, ['#0d0b08', '#14110c', '#1c160e'], {
+    bands: [[0.14, 0.36, 'rgba(255,176,0,0.14)'], [1, 0.82, 'rgba(255,140,0,0.12)'], [0, 0.18, 'rgba(8,6,4,0.65)']],
+    line: 'rgba(255,176,0,0.09)',
+    dots: 'rgba(255,196,77,0.22)',
+  }),
+  draw(s) {
+    const amber = [255, 176, 0];
+    const dimAmber = [180, 118, 20];
+    const hexChars = '0123456789ABCDEF';
+    // Slow-scrolling phosphor hex telemetry columns on the far left and right margins.
+    const cols = [2, 5, Math.max(8, s.cols - 6), Math.max(10, s.cols - 3)];
+    const tick = Math.floor(s.t * 2);
+    cols.forEach((c, ci) => {
+      for (let r = 2; r < s.rows - 2; r += 2) {
+        const idx = Math.floor(hash(c + ci, r + tick * 0.25) * 16);
+        const pulse = 0.22 + 0.38 * Math.abs(Math.sin(s.t * 0.4 + r * 0.2 + ci));
+        s.glyph(c, r, r % 6 === 0 ? amber : dimAmber, pulse, hexChars[idx]);
+      }
+    });
+    // Subtle corner CRT crosshairs.
+    for (const [cx, cy] of [[4, 3], [s.cols - 5, 3], [4, s.rows - 4], [s.cols - 5, s.rows - 4]]) {
+      s.glyph(cx, cy, amber, 0.55, '+');
+    }
+  },
+};
+
+SCENES['e-ink-study'] = {
+  backdrop: (ctx, w, h) => paintBackdrop(ctx, w, h, ['#f5f0e6', '#EFE9DC', '#e6decb'], {
+    bands: [[0.16, 0.4, 'rgba(140,74,50,0.08)'], [1, 0.8, 'rgba(92,110,88,0.08)'], [0, 0.16, 'rgba(180,165,145,0.18)']],
+    line: 'rgba(44,34,30,0.06)',
+    dots: 'rgba(44,34,30,0.14)',
+  }),
+  draw(s) {
+    const ink = [62, 48, 42];
+    const sage = [96, 118, 92];
+    const terra = [140, 74, 50];
+    // Quiet floating dust motes over warm paper.
+    for (let i = 0; i < 22; i++) {
+      const x = wrap(hash(i, 401) * s.cols + Math.sin(s.t * 0.2 + i) * 1.5, s.cols);
+      const y = wrap(hash(i, 402) * s.rows - s.t * 0.08, s.rows);
+      s.glyph(x, y, ink, 0.25, '·');
+    }
+    // Minimal stationary ink-wash bonsai silhouette in the lower-right corner.
+    const bx = Math.round(s.cols * 0.84), by = Math.round(s.rows * 0.78);
+    s.disc(bx, by - 4 * s.S, Math.max(2, 4.5 * s.S), Math.max(1.5, 2.6 * s.S), (_dx, _dy, d) => [sage, (1 - d * 0.4) * 0.52, AIRY]);
+    s.disc(bx + 3 * s.S, by - 2.5 * s.S, Math.max(1.5, 3.2 * s.S), Math.max(1.2, 2.0 * s.S), (_dx, _dy, d) => [sage, (1 - d * 0.4) * 0.46, AIRY]);
+    for (let r = 0; r < Math.max(2, Math.round(4 * s.S)); r++) s.tile(bx, by - r, ink, 0.55);
+    for (let c = -3; c <= 3; c++) s.tile(bx + c, by + 1, terra, 0.62);
+  },
+};
 
 // ---------------------------------------------------------------- renderer
 

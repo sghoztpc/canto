@@ -2181,7 +2181,7 @@ function showTopBar(on) {
   if (on) document.body.classList.add('top-show');
   else topTimer = setTimeout(() => { if (!topBarHeld()) document.body.classList.remove('top-show'); }, 350);
 }
-addEventListener('pointermove', (e) => showTopBar(e.clientY <= 6 || !!e.target.closest?.('#titlebar')));
+addEventListener('pointermove', (e) => showTopBar(e.clientY <= 12 || !!e.target.closest?.('#titlebar')));
 document.documentElement.addEventListener('pointerleave', () => showTopBar(false));
 $('titlebar').addEventListener('focusin', () => showTopBar(true));
 $('titlebar').addEventListener('focusout', () => showTopBar(false));

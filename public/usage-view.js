@@ -121,47 +121,98 @@ export function restingCard(resting = [], now = Date.now()) {
     el('div', { className: 'set-desc', textContent: 'Auto and the agents use the next model on their list meanwhile.' }));
 }
 
+const shortNum = (n) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n));
+
+// Compact glanceable tile for one Claude window in the hover panel (ADHD-friendly: big %, 1 short sub-line).
+function compactLimitTile(w, now) {
+  const length = windowLength(w.id);
+  const live = !w.expired && !!w.resetsAt;
+  const paced = live ? pace(w.resetsAt, length, now) : null;
+  const shortLabel = w.id === 'five_hour' ? '5h session' : w.id === 'seven_day' ? 'Weekly' : w.label;
+  const pct = w.expired ? 0 : w.percent;
+  const level = ringLevel(pct);
+  const fText = live && length ? forecastText(forecast(w.percent, w.resetsAt, length, now)) : '';
+  const sub = w.expired ? 'Reset · ready' : w.resetsAt ? `${countdown(w.resetsAt, now)} left` : 'Ready';
+  const tile = el('div', { className: `lim-tile ${level}`, title: [w.label, sub, fText].filter(Boolean).join('\n') },
+    el('div', { className: 'lim-head' },
+      el('span', { className: 'lim-tile-name', textContent: shortLabel }),
+      el('span', { className: `lim-num ${level}`, textContent: `${pct}%` })),
+    limitBar(w.label, pct, paced),
+    el('div', { className: 'lim-sub', textContent: sub }));
+  if (fText && /run out/i.test(fText)) {
+    const outTime = fText.match(/around\s+([^.]+)/i)?.[1]?.trim();
+    if (outTime) tile.append(el('div', { className: 'lim-sub warn', textContent: `Out ~${outTime}` }));
+  }
+  return tile;
+}
+
+// Compact 1-line context bar for the hover panel; full explanation stays in the tooltip.
+function compactContextCard(info) {
+  if (info === undefined) {
+    return el('div', { className: 'lim lim-compact' },
+      el('div', { className: 'lim-head' }, el('span', { className: 'set-label', textContent: 'Context' }), el('span', { className: 'lim-sub', textContent: 'Measuring…' })));
+  }
+  if (!info) {
+    return el('div', { className: 'lim lim-compact' },
+      el('div', { className: 'lim-head' }, el('span', { className: 'set-label', textContent: 'Context' }), el('span', { className: 'lim-sub', textContent: 'No chat open' })));
+  }
+  const level = ringLevel(info.percent);
+  const tip = `About ${info.tokens.toLocaleString()} of ${info.size.toLocaleString()} tokens. ${info.basis}`;
+  return el('div', { className: 'lim lim-compact', title: tip },
+    el('div', { className: 'lim-head' },
+      el('span', { className: 'set-label', textContent: 'Context' }),
+      el('span', { className: `lim-num ${level}`, textContent: `${info.percent}% · ${shortNum(info.tokens)} / ${shortNum(info.size)}` })),
+    limitBar('Context', info.percent, null));
+}
+
 // The models other than Claude (server: lib/providerusage.js): OmniRoute's own quota per
-// account, DeepSeek's balance, and the rate limits providers report. Each limit with a total gets a bar of
-// how much is LEFT. Null when there is nothing to show.
+// account, direct Antigravity, DeepSeek's balance, and the rate limits providers report.
 export function providersCard(list = [], now = Date.now()) {
-  if (!list.length) return null;
+  if (!list?.length) return null;
   const until = (at) => {
     if (!at || at <= now) return '';
     const m = Math.ceil((at - now) / 60_000);
     return m >= 60 ? `, resets in ${Math.floor(m / 60)} h ${m % 60} min` : `, resets in ${m} min`;
   };
-  // One row per source: its name, its tag, and its most-used limit as "x% used" with one thin bar. The
-  // details (every limit, every model) stay in the row's tooltip, not on screen.
   const pctLeft = (l) => (l.total ? 100 - (l.used / l.total) * 100 : 100);
   const rows = list.map((p) => {
-    const limited = p.lines.filter((l) => l.total).sort((a, b) => (a.left ?? 100) - (b.left ?? 100));
+    const limited = (p.lines ?? []).filter((l) => l.total).sort((a, b) => (a.left ?? pctLeft(a)) - (b.left ?? pctLeft(b)));
     const tight = limited[0];
+    const usedPct = tight ? Math.min(100, Math.max(0, Math.round(100 - (tight.left ?? pctLeft(tight))))) : null;
     let status;
     if (p.exhausted) status = 'used up';
-    else if (tight) status = `${Math.min(100, Math.max(0, Math.round(100 - (tight.left ?? pctLeft(tight)))))}% used`;
+    else if (usedPct !== null) status = `${usedPct}%`;
     else if (p.balance) status = p.balance;
     else if (p.requests !== undefined) status = `${p.requests} today`;
     else status = p.status ?? '';
+    const level = p.exhausted ? 'high' : usedPct !== null ? ringLevel(usedPct) : '';
     const tip = [...limited.map((l) => `${l.label}: ${l.total - l.used} of ${l.total} left (${Math.round(100 - (l.left ?? pctLeft(l)))}% used)${until(l.resetAt)}`), p.note].filter(Boolean).join('\n');
     const row = el('div', { className: 'prov-row', title: tip },
       el('div', { className: 'prov-top' },
         el('span', { className: 'prov-name', textContent: p.name }),
         ...(p.tag ? [el('span', { className: 'prov-tag', textContent: p.tag })] : []),
-        el('span', { className: `prov-left${p.exhausted ? ' red' : ''}`, textContent: status })));
-    if (tight) row.append(limitBar(tight.label, 100 - (tight.left ?? 100), null));
+        el('span', { className: `prov-left ${level}${p.exhausted ? ' red' : ''}`, textContent: status })));
+    if (tight) row.append(limitBar(tight.label, usedPct, null));
     return row;
   });
-  return el('div', { className: 'lim' }, el('div', { className: 'lim-head' }, el('span', { className: 'set-label', textContent: 'Other models' })), ...rows);
+  return el('div', { className: 'lim lim-compact' }, el('div', { className: 'lim-head' }, el('span', { className: 'set-label', textContent: 'Models' })), ...rows);
 }
 
-// The hover panel: the 5-hour and weekly limits, then any resting models, then the context.
+// The hover panel: compact 2-column Claude summary, optional collapsible pace chart, resting models,
+// other providers (including Antigravity), and a 1-line context bar.
 export function usagePanel({ usage, samples, context, now = Date.now() }) {
   const windows = (usage?.claude?.windows ?? []).filter((w) => w.id === 'five_hour' || w.id === 'seven_day');
+  const weekly = windows.find((w) => w.id === 'seven_day' && !w.expired && w.resetsAt);
+  const top = windows.length
+    ? el('div', { className: 'lim lim-compact' },
+      el('div', { className: 'lim-grid' }, ...windows.map((w) => compactLimitTile(w, now))),
+      ...(weekly ? [el('details', { className: 'lim-more' },
+        el('summary', { textContent: 'Pace chart' }),
+        chart(weekly, samples, now, windowLength(weekly.id)))] : []))
+    : el('p', { className: 'set-desc', textContent: 'No Claude figures yet — send a message to check.' });
+
   return el('div', { className: 'usage-panel-body' },
-    ...(windows.length
-      ? windows.map((w) => limitCard(w, { samples, now }))
-      : [el('p', { className: 'set-desc', textContent: 'No figures yet. Claude reports its limits with each reply, so send it a message.' })]),
+    top,
     ...[restingCard(usage?.resting, now), providersCard(usage?.providers, now)].filter(Boolean),
-    contextCard(context));
+    compactContextCard(context));
 }
