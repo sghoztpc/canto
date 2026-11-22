@@ -677,7 +677,7 @@ async function postBlockerCard(chat, job) {
   const items = blockerItems(job.sources);
   if (!shouldPostCard(items, lastCardKey(chat.messages))) return false; // Nothing blocked, or this very set is already on a card.
   const drop = dropDirOf(chat.id);
-  if (drop) await mkdir(drop, { recursive: true }).catch(() => {});
+  if (drop) await mkdir(drop, { recursive: true }).catch((err) => console.error('Could not create drop folder:', err.message));
   const card = blockerCard(job.sources, drop);
   chat.messages.push({ id: randomUUID(), at: Date.now(), role: 'assistant', parts: [{ t: 'text', text: cardText(card) }, card], blockers: true });
   chat.updated = Date.now();
@@ -736,7 +736,7 @@ async function jobFollowUp(chat, info) {
   const job = await readJob(dataPath('jobs'), chat.id).catch(() => null);
   if (!job) return;
   // The writer's spending, for the job's cost record (what the provider reported for this turn).
-  if (info.usage) await appendCost(dataPath('jobs'), chat.id, { role: 'writer', model: info.model, round: (job.scorecard?.round ?? 0) + 1, ...info.usage }).catch(() => {});
+  if (info.usage) await appendCost(dataPath('jobs'), chat.id, { role: 'writer', model: info.model, round: (job.scorecard?.round ?? 0) + 1, ...info.usage }).catch((err) => console.error('Could not record writer cost:', err.message));
   if (chat.busy) return;
   if (job.state === 'working') await postBlockerCard(chat, job); // Blocked sources nobody has answered: one card, only when the set changed.
   if (job.state === 'working' && !info.errored && job.items.length && job.items.every((i) => i.done)) {
@@ -777,7 +777,7 @@ async function startAuto(chat) {
       await runJobReview(chat);
       return;
     }
-    await setJobState(dataPath('jobs'), chat.id, 'stopped').catch(() => {});
+    await setJobState(dataPath('jobs'), chat.id, 'stopped').catch((err) => console.error('Could not mark job stopped:', err.message));
     serverSays(chat, `The job stopped: ${guard.why}. Send a message to carry on.`);
     await save();
     return;
@@ -836,13 +836,13 @@ async function noteSource(chat, call, out, workspace) {
   if (state === 'open') {
     const unlocked = before && before.state !== 'open';
     await upsertSource(dir, chat.id, { url: original, state, note: unlocked ? `resolved: ${route === 'direct' ? 'read directly' : `read through the ${route} route`}` : route === 'direct' ? 'read' : `read through the ${route} route` });
-    if (route !== 'direct' || unlocked) await noteWorked(accessFile(), domain, route === 'direct' ? 'public' : route).catch(() => {});
+    if (route !== 'direct' || unlocked) await noteWorked(accessFile(), domain, route === 'direct' ? 'public' : route).catch((err) => console.error('Could not record working route:', err.message));
     return;
   }
   const registry = await readRegistry(accessFile());
   const order = resolveOrder(state, knownRoute(registry, domain));
   await upsertSource(dir, chat.id, { url: original, state, note: order.length ? `blocked; next: ${order.join(' > ')}` : 'blocked' });
-  if (order.includes('drop') && drop) await mkdir(drop, { recursive: true }).catch(() => {});
+  if (order.includes('drop') && drop) await mkdir(drop, { recursive: true }).catch((err) => console.error('Could not create drop folder:', err.message));
   const hasBrowser = connectorConfigs.some((c) => c.name === 'browser-full' && c.enabled);
   const note = blockedNote({ url: original, state, order, dropDir: drop ?? '', signinOk: hasBrowser });
   if (!String(out.result).includes(`[Canto: ${original} is ${state}`)) out.result = `${out.result}\n\n${note}`;
@@ -900,7 +900,7 @@ async function startSignin(url, chatId = null) {
       if (config.enabled) connectors.start(config);
       // The window is closed: the user signed in (or tried to). Canto tries the source again.
       const chat = chats.find((c) => c.id === chatId);
-      if (chat) applyBlockerAnswer(chat, String(url), 'signed-in').catch(() => applyBlockerAnswer(chat, target.href, 'signed-in').catch(() => {}));
+      if (chat) applyBlockerAnswer(chat, String(url), 'signed-in').catch(() => applyBlockerAnswer(chat, target.href, 'signed-in').catch((err) => console.error('Could not apply sign-in blocker answer:', err.message)));
     };
     child.on('exit', done);
     child.on('error', done);
@@ -933,7 +933,7 @@ async function checkDeadModels() {
   const status = {};
   for (const id of ids) if (providers[id]) status[id] = await providers[id].available().catch(() => ({ available: false }));
   deadModels = { at: new Date().toISOString(), entries: deadEntries(lists, status) };
-  await writeFile(dataPath('dead-models.json'), JSON.stringify(deadModels, null, 2)).catch(() => {});
+  await writeFile(dataPath('dead-models.json'), JSON.stringify(deadModels, null, 2)).catch((err) => console.error('Could not save dead-models.json:', err.message));
   if (deadModels.entries.length) console.warn(`These list entries name a model their provider no longer offers (remove or replace them in Settings): ${deadModels.entries.map((e) => `${e.list}: ${e.entry}`).join(', ')}`);
   return deadModels;
 }
@@ -1003,7 +1003,7 @@ async function runJobReview(chat) {
     }
     const note = detected ? `No output folder was declared, so these folders were reviewed: ${outputs.map((o) => o.path).join(', ')}.` : expanded.length ? `These subject folders were not declared but hold notes, so they were reviewed too: ${expanded.join(', ')}.` : '';
     const card = await recordReview(dir, chat.id, { results: applySkips(results, job.sources), usage, note });
-    for (const [model, u] of Object.entries(usage.models ?? {})) await appendCost(dir, chat.id, { role: 'reviewer', model, round: card.round, ...u }).catch(() => {});
+    for (const [model, u] of Object.entries(usage.models ?? {})) await appendCost(dir, chat.id, { role: 'reviewer', model, round: card.round, ...u }).catch((err) => console.error('Could not record reviewer cost:', err.message));
     await learnFromRound(chat.id, card).catch((err) => console.error('Could not record the writer results:', err.message));
     const learned = settings.learnOrder !== false ? orderNote((await roleCandidates('writer').catch(() => ({}))).moved ?? []) : '';
     const after = await readJob(dir, chat.id);
@@ -1366,7 +1366,7 @@ async function workerAttempt({ candidate, part, request, note, signal, access, t
     const done = calls >= WORKER_TOOL_LIMIT
       ? { name: parseToolCall(raw).name ?? 'unknown', args: parseToolCall(raw).args ?? {}, status: 'denied', result: `You have used all ${WORKER_TOOL_LIMIT} tool calls. Write your report now, from what you have.` }
       : await runWorkerTool(raw, access, signal, findingsDir);
-    if (onSource && done.status !== 'denied') await onSource({ name: done.name, args: done.args }, done).catch(() => {}); // The source inventory; may add a note to the result.
+    if (onSource && done.status !== 'denied') await onSource({ name: done.name, args: done.args }, done).catch((err) => console.error('Source inventory hook failed:', err.message)); // The source inventory; may add a note to the result.
     if (calls < WORKER_TOOL_LIMIT) calls++;
     if (done.name !== 'write_file') reads++;
     reply.parts.push({ t: 'tool', ...done });
@@ -1802,7 +1802,7 @@ async function runTurn(req, res, chat, body, { unattended = false } = {}) {
     pushTeam(true);
     // With a folder connected, each worker may save its findings in this chat's findings folder, and the lead may read it.
     const findingsDir = access.length ? findingsDirOf(dataPath('jobs'), chat.id) : null;
-    if (findingsDir) await rm(findingsDir, { recursive: true, force: true }).catch(() => {}); // Findings of an earlier team run are not this run's.
+    if (findingsDir) await rm(findingsDir, { recursive: true, force: true }).catch((err) => console.error('Could not clean old team findings:', err.message)); // Findings of an earlier team run are not this run's.
     // In a job chat the workers also read the drop folder, and what they read goes in the source inventory.
     const drop = jobChat ? dropDirOf(chat.id) : null;
     const ctx = { request, access: drop ? [...access, drop] : access, onSource: jobChat ? (call, out) => noteSource(chat, call, out, access) : null, findingsDir, job, crews, signal: abort.signal, busy: new Set(workers.map((w) => w.entry)), onUsage, touch: pushTeam };
@@ -2412,7 +2412,7 @@ async function route(req, res) {
         claudeHome: path.join(os.homedir(), '.claude'),
         agyPluginSkillsDir: agyTarget,
       });
-      await scanSkills().catch(() => {});
+      await scanSkills().catch((err) => console.error('Could not refresh skills index:', err.message));
       return sendJson(res, 200, { ok: true, ...saved });
     } catch (err) {
       const msg = String(err.message ?? err);

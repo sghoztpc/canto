@@ -41,7 +41,7 @@ function refreshJob() {
     renderJob($('job-strip'), job, { onApprove: () => approveJobPlan(id) });
     // While a job works, the server starts the rounds itself, so look again now and then.
     if (job && ['working', 'approved', 'reviewing', 'asking'].includes(job.state)) jobWatch = setTimeout(() => followJob(id, job), 4000);
-  }).catch(() => {});
+  }).catch((err) => console.warn('Could not refresh job status:', err?.message ?? err));
 }
 
 // A round the server started by itself: pick the chat up and follow it like a reply this page did not start.
@@ -1068,7 +1068,7 @@ function renderAttachments() {
     remove.setAttribute('aria-label', `Remove ${item.name}`);
     remove.onclick = () => {
       state.pending = state.pending.filter((p) => p !== item);
-      if (item.id) api(`uploads/${item.id}`, { method: 'DELETE' }).catch(() => {});
+      if (item.id) api(`uploads/${item.id}`, { method: 'DELETE' }).catch((err) => console.warn('Could not delete upload:', err?.message ?? err));
       renderAttachments();
       input.focus();
     };
@@ -1282,7 +1282,7 @@ async function send({ text, display = null, skill = null, retry = false, files =
       const part = { t: 'progress', ...fields };
       parts.push(part);
       box.append(progressNote(part));
-      api('state').then((fresh) => { state.learner = fresh.learner; }).catch(() => {});
+      api('state').then((fresh) => { state.learner = fresh.learner; }).catch((err) => console.warn('Could not refresh learner state:', err?.message ?? err));
     } else if (event.type === 'team') {
       // Team mode: the whole team part again, on every change. The card redraws from it.
       paint();
@@ -1383,7 +1383,7 @@ async function send({ text, display = null, skill = null, retry = false, files =
   renderSidebar();
   refreshChatList();
   refreshJob(); // The job's state may have changed during the reply.
-  loadUsage().catch(() => {}); // The reply may have reported new limits.
+  loadUsage().catch((err) => console.warn('Could not refresh usage:', err?.message ?? err)); // The reply may have reported new limits.
   $('input').focus();
 }
 
@@ -1791,7 +1791,7 @@ function startPoll(chat) {
 function stopCurrentChat() {
   const id = state.chat?.id;
   if (!id) return;
-  api(`chats/${id}/stop`, { method: 'POST' }).catch(() => {}); // Already finished is fine.
+  api(`chats/${id}/stop`, { method: 'POST' }).catch((err) => console.warn('Stop chat notice:', err?.message ?? err)); // Already finished is fine.
   if (state.streaming?.chatId === id) state.streaming.controller.abort();
 }
 
@@ -2282,7 +2282,7 @@ function setBubblePanel(open) {
   drawUsagePanel();
   // Fresh samples and context, drawn again when they arrive.
   Promise.all([loadUsageHistory(), chatContext().then((info) => { state.contextInfo = info; })])
-    .then(() => { if (!bubblePanel.hidden) drawUsagePanel(); }).catch(() => {});
+    .then(() => { if (!bubblePanel.hidden) drawUsagePanel(); }).catch((err) => console.warn('Could not update usage panel:', err?.message ?? err));
 }
 const closeBubbleLater = () => { clearTimeout(bubbleTimer); bubbleTimer = setTimeout(() => setBubblePanel(false), 300); };
 const bubbleWrap = bubble.parentElement;

@@ -892,7 +892,7 @@ document.addEventListener('click', async (event) => {
   if (!activeReveal || event.target !== document.documentElement) return;
   const reveal = activeReveal;
   reveal.skipTransition();
-  await reveal.finished.catch(() => {});
+  await reveal.finished.catch((err) => { if (err?.name !== 'AbortError') console.warn('Reveal transition interrupted:', err?.message ?? err); });
   const target = document.elementFromPoint(event.clientX, event.clientY);
   if (!target || target === document.documentElement) return;
   target.focus?.();
@@ -913,7 +913,7 @@ export function revealFrom(point, ring, change) {
 
   const transition = document.startViewTransition(change);
   activeReveal = transition;
-  transition.finished.catch(() => {}).finally(() => {
+  transition.finished.catch((err) => { if (err?.name !== 'AbortError') console.warn('Theme transition interrupted:', err?.message ?? err); }).finally(() => {
     if (activeReveal === transition) activeReveal = null;
   });
   transition.ready.then(() => {
@@ -932,5 +932,5 @@ export function revealFrom(point, ring, change) {
       }
     };
     requestAnimationFrame(step);
-  }).catch(() => {}); // A skipped transition has still applied the theme.
+  }).catch((err) => { if (err?.name !== 'AbortError') console.warn('Theme transition skipped:', err?.message ?? err); }); // A skipped transition has still applied the theme.
 }

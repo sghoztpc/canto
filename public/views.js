@@ -294,7 +294,7 @@ export function createViews({ dialog, viewer, api, state, openChat, newChatIn, s
     }, 3000);
     closeHook = () => {
       clearInterval(refresh);
-      api('scheduled/seen', { method: 'POST' }).then((t) => { state.tasks = t; onTasksChanged(); }).catch(() => {});
+      api('scheduled/seen', { method: 'POST' }).then((t) => { state.tasks = t; onTasksChanged(); }).catch((err) => console.warn('Could not mark scheduled tasks seen:', err?.message ?? err));
     };
   }
 

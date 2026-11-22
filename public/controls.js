@@ -421,7 +421,7 @@ export function createModelMenu({ button, menu, getProviders, getSelection, sele
     loadUsage?.().then(() => {
       const hint = menu.querySelector('[data-usage] .menu-hint');
       if (hint) hint.textContent = usageHint();
-    }).catch(() => {});
+    }).catch((err) => console.warn('Could not refresh menu usage:', err?.message ?? err));
   }
 
   function close() {
@@ -569,8 +569,8 @@ export function createSettings({ dialog, getProviders, getSettings, updateSettin
   const showSection = (name) => {
     current = name;
     render();
-    if (name === 'Usage') Promise.all([extras.loadUsage(), extras.loadUsageHistory()]).then(() => { if (dialog.open && current === 'Usage') render(); }).catch(() => {});
-    if (name === 'Models') extras.loadProviderList().then(() => { if (dialog.open && current === 'Models') render(); }).catch(() => {});
+    if (name === 'Usage') Promise.all([extras.loadUsage(), extras.loadUsageHistory()]).then(() => { if (dialog.open && current === 'Usage') render(); }).catch((err) => console.warn('Could not load usage tab:', err?.message ?? err));
+    if (name === 'Models') extras.loadProviderList().then(() => { if (dialog.open && current === 'Models') render(); }).catch((err) => console.warn('Could not load models tab:', err?.message ?? err));
   };
 
   // A small add form. onSubmit returns nothing on success, or throws with a message.
@@ -626,7 +626,7 @@ export function createSettings({ dialog, getProviders, getSettings, updateSettin
     const save = el('button', { type: 'button', className: 'btn', textContent: 'Save' });
     const clear = el('button', { type: 'button', className: 'btn', textContent: 'Remove', hidden: true });
     const show = (hasKey) => { clear.hidden = !hasKey; input.placeholder = hasKey ? 'A key is saved. Paste a new one to replace it.' : 'Paste the key from OmniRoute, API Keys'; };
-    extras.getOmniRouteKey().then((r) => show(r.hasKey)).catch(() => {});
+    extras.getOmniRouteKey().then((r) => show(r.hasKey)).catch((err) => console.warn('Could not check OmniRoute key:', err?.message ?? err));
     const store = async (value) => {
       save.disabled = clear.disabled = true;
       status.textContent = 'Checking…';
