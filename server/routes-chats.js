@@ -230,7 +230,7 @@ export function createChatRoutes(ctx) {
 
     if (segments[2] === 'memory' && segments.length === 3 && req.method === 'GET') {
       const folder = [chat.workspace, ...getAllowedFolders()].find(Boolean) ?? null;
-      const files = memorySummary(await chatMemory(folder));
+      const files = memorySummary(await chatMemory(folder, chat));
       return sendJson(res, 200, {
         enabled: getSettings().claudeMd,
         folder,

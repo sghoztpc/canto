@@ -2,6 +2,7 @@
 // Exports createTurnRunner(ctx) -> { chatMemory, composeSystem, runTurn }.
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
+import path from 'node:path';
 import { agentsPrompt, mentionedAgent } from '../lib/agents.js';
 import { dsmlToolCall } from '../lib/apiproviders.js';
 import { parseArtifact } from '../lib/artifacts.js';
@@ -34,9 +35,50 @@ import { planTask } from './tools-and-agents.js';
 
 const textToolCall = (text) => invokeToolCall(text) ?? dsmlToolCall(text) ?? jsonToolCall(text);
 const MAX_STEPS = 30;
+const HEAVY_MAX_STEPS = 50;
 const MAX_VERIFY_RETRIES = 3;
 const STEPS_LEFT_WARNING = 6;
 const stepsLeftNote = (n) => `[Canto: only ${n} tool steps are left in this turn. Stop reading now. Write what you have into files, then end with a short note of what is done and what is next, so "continue" can pick up from it.]`;
+
+export function stepBudgetFor({ routeStep = 0, approvePlan = false, jobChat = false } = {}) {
+  if (routeStep >= 6 || approvePlan || jobChat) {
+    return { maxSteps: HEAVY_MAX_STEPS, warnAt: 8, checkInAt: 25 };
+  }
+  return { maxSteps: MAX_STEPS, warnAt: STEPS_LEFT_WARNING, checkInAt: 0 };
+}
+
+function collectActivePaths(chat, repoFiles = []) {
+  const out = new Set(Array.isArray(repoFiles) ? repoFiles.slice(0, 400) : []);
+  const MAX_PATHS = 500;
+  const ws = chat?.workspace ?? null;
+  const addPath = (raw) => {
+    if (out.size >= MAX_PATHS || typeof raw !== 'string' || !raw) return;
+    if (ws && path.isAbsolute(raw)) {
+      const rel = path.relative(ws, raw);
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) { out.add(rel); return; }
+    }
+    out.add(raw);
+  };
+  for (const m of chat?.messages ?? []) {
+    if (out.size >= MAX_PATHS) break;
+    // Only scan completed messages (exclude an in-progress assistant turn) so the system prompt
+    // stays frozen across all steps of a turn and preserves provider prompt caching.
+    if (m.role === 'assistant' && m === chat.messages.at(-1) && chat.busy) continue;
+    for (const p of m.parts ?? []) {
+      if (out.size >= MAX_PATHS) break;
+      if (p.t === 'tool') {
+        addPath(p.args?.path);
+        addPath(p.change?.path);
+      } else if (m.role === 'user' && p.t === 'text' && p.text) {
+        for (const match of p.text.slice(0, 20_000).matchAll(/\b[\w.-]+(?:[\\/][\w.-]+)*\.[a-z0-9]{1,8}\b/gi)) {
+          addPath(match[0]);
+          if (out.size >= MAX_PATHS) break;
+        }
+      }
+    }
+  }
+  return out;
+}
 
 export function createTurnRunner(ctx) {
   const {
@@ -54,8 +96,25 @@ export function createTurnRunner(ctx) {
   const sessionMemCache = new Map();
   const repoMapCache = new Map();
 
-  function chatMemory(folder) {
-    return loadMemory({ home: os.homedir(), folder: folder ?? null }).catch((err) => {
+  async function getRepoMap(chat) {
+    if (!chat?.workspace) return { block: '', text: '', files: [], allFiles: [] };
+    const cachedMap = repoMapCache.get(chat.id);
+    if (cachedMap && cachedMap.workspace === chat.workspace) return cachedMap;
+    const map = await buildRepoMap(chat.workspace).catch(() => ({ text: '', fileCount: 0, truncated: false, files: [], allFiles: [] }));
+    const entry = { workspace: chat.workspace, block: repoMapPrompt(map), text: map.text, files: map.files ?? [], allFiles: map.allFiles ?? [] };
+    if (!repoMapCache.has(chat.id) && repoMapCache.size >= 64) repoMapCache.delete(repoMapCache.keys().next().value);
+    repoMapCache.set(chat.id, entry);
+    return entry;
+  }
+
+  async function chatMemory(folder, chat = null) {
+    let activePaths = null;
+    if (chat) {
+      const map = await getRepoMap(chat);
+      const collected = collectActivePaths(chat, map.allFiles);
+      activePaths = collected.size ? collected : null;
+    }
+    return loadMemory({ home: os.homedir(), folder: folder ?? null, activePaths }).catch((err) => {
       console.error('Could not read CLAUDE.md files:', err.message);
       return [];
     });
@@ -68,7 +127,10 @@ export function createTurnRunner(ctx) {
     const learner = getLearner();
     access ??= unattended ? [] : [...new Set([chat.workspace, ...allowedFolders].filter(Boolean))];
     const project = projects.find((p) => p.id === chat.projectId);
-    let memory = unattended || !settings.claudeMd ? [] : await chatMemory(access[0]);
+    const repoMap = !unattended && !compact && chat.workspace ? await getRepoMap(chat) : { block: '', text: '', files: [] };
+    const repoMapBlock = repoMap.block;
+    const repoMapText = repoMap.text;
+    let memory = unattended || !settings.claudeMd ? [] : await chatMemory(access[0], chat);
     if (compact) memory = memory.map((m) => ({ ...m, text: m.text.split(/\n#\s+Smart Orchestrator/)[0] }));
     const ponytail = !unattended && !compact && await ponytailApplies(settings.ponytail, chat) ? await ponytailPrompt(ROOT) : '';
     const connectorTools = unattended ? [] : connectors.tools();
@@ -100,21 +162,6 @@ export function createTurnRunner(ctx) {
         sessionMemBlock = block;
       } else {
         sessionMemBlock = cached.block;
-      }
-    }
-    let repoMapBlock = '';
-    let repoMapText = '';
-    if (!unattended && !compact && chat.workspace) {
-      const cachedMap = repoMapCache.get(chat.id);
-      if (!cachedMap || cachedMap.workspace !== chat.workspace) {
-        const map = await buildRepoMap(chat.workspace).catch(() => ({ text: '', fileCount: 0, truncated: false }));
-        const block = repoMapPrompt(map);
-        repoMapCache.set(chat.id, { workspace: chat.workspace, block, text: map.text });
-        repoMapBlock = block;
-        repoMapText = map.text;
-      } else {
-        repoMapBlock = cachedMap.block;
-        repoMapText = cachedMap.text;
       }
     }
     const modeAndContext = unattended ? '' : modePrompt(modeOf(chat)) + contextPrompt(contextOf(chat));
@@ -476,7 +523,8 @@ export function createTurnRunner(ctx) {
       let finished = false;
       let verifyRetries = 0;
       let editedSinceVerify = turn.parts.some((p) => p.t === 'tool' && p.status === 'ok' && (p.name === 'write_file' || p.name === 'edit_file' || (approvePlan && p.name === 'delegate')));
-      for (let steps = 0; steps < MAX_STEPS && !abort.signal.aborted; steps++) {
+      const stepBudget = stepBudgetFor({ routeStep: turn.route?.step ?? 0, approvePlan, jobChat });
+      for (let steps = 0; steps < stepBudget.maxSteps && !abort.signal.aborted; steps++) {
         let calls;
         try {
           calls = await modelStep();
@@ -597,17 +645,16 @@ export function createTurnRunner(ctx) {
               editedSinceVerify = true;
             }
           }
-          if (MAX_STEPS - steps - 1 === STEPS_LEFT_WARNING) {
-            const last = turn.parts.findLast((p) => p.t === 'tool' && !p.agent);
-            if (last) last.result = `${last.result ?? ''}\n\n${stepsLeftNote(STEPS_LEFT_WARNING)}`;
-          }
         } else {
           const batchId = randomUUID();
           await Promise.all(calls.map((rawCall) => runTool(chat, workspace, rawCall, turn, emit, abort.signal, { onUsage, batchId })));
-          if (MAX_STEPS - steps - 1 === STEPS_LEFT_WARNING) {
-            const last = turn.parts.findLast((p) => p.t === 'tool' && !p.agent);
-            if (last) last.result = `${last.result ?? ''}\n\n${stepsLeftNote(STEPS_LEFT_WARNING)}`;
-          }
+        }
+        if (!unattended && stepBudget.maxSteps - steps - 1 === stepBudget.warnAt) {
+          const last = turn.parts.findLast((p) => p.t === 'tool' && !p.agent);
+          if (last) last.result = `${last.result ?? ''}\n\n${stepsLeftNote(stepBudget.warnAt)}`;
+        }
+        if (!abort.signal.aborted && stepBudget.checkInAt && steps + 1 === stepBudget.checkInAt) {
+          emit({ type: 'notice', message: `${steps + 1} steps in — still working…` });
         }
         await save();
         emit({ type: 'step' });
@@ -630,7 +677,7 @@ export function createTurnRunner(ctx) {
           await save();
         }
         if (!abort.signal.aborted) {
-          onNotice(`Stopped after ${MAX_STEPS} tool steps. Send "continue" to keep going.`);
+          onNotice(`Stopped after ${stepBudget.maxSteps} tool steps. Send "continue" to keep going.`);
           emit({ type: 'done' });
         }
       }

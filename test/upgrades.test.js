@@ -4,11 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { extractTurnCheckpoint, findUndoTarget, restoreCheckpoint } from '../lib/checkpoints.js';
+import { clearHooksCache, loadHooks } from '../lib/hooks.js';
 import { isParallelReadCall, toModelMessages, PARALLEL_READ_TOOLS, MAX_PARALLEL_READS } from '../lib/markers.js';
+import { loadMemory, matchesRulePaths } from '../lib/memory.js';
 import { buildRepoMap, extractSymbols, repoMapPrompt } from '../lib/repomap.js';
 import { mergeSettings } from '../lib/settings.js';
 import { resolveInside, ToolError } from '../lib/tools.js';
 import { detectVerifyCmd } from '../lib/verify.js';
+import { stepBudgetFor } from '../server/turn-runner.js';
 
 describe('Upgrade 1: Parallel Read-Only Tool Calls', () => {
   it('identifies parallel read-only calls and rejects mutating or malformed calls', () => {
@@ -246,5 +249,64 @@ describe('Compact Mode Menu Defaults', () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Heavy-Task Bottleneck Fixes', () => {
+  it('filters path-scoped rules/*.md against activePaths', async () => {
+    assert.equal(matchesRulePaths(['src/*.js'], ['src/app.js']), true);
+    assert.equal(matchesRulePaths(['src/**/*.ts'], ['src/a/b/c.ts']), true);
+    assert.equal(matchesRulePaths(['*.sql'], ['db/schema.sql']), true);
+    assert.equal(matchesRulePaths(['src/*.js'], ['docs/readme.md']), false);
+    const t0 = Date.now();
+    assert.equal(matchesRulePaths(['**/**/**/**/**/**/**/**/**/**/**/x'], ['a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/y']), false);
+    assert.ok(Date.now() - t0 < 200, 'glob matching is ReDoS-proof');
+
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'canto-rules-scope-'));
+    try {
+      await mkdir(path.join(dir, '.claude', 'rules'), { recursive: true });
+      await writeFile(path.join(dir, '.claude', 'rules', 'global.md'), 'Always be concise.\n');
+      await writeFile(path.join(dir, '.claude', 'rules', 'js-only.md'), '---\npaths: ["src/*.js"]\n---\nUse strict mode.\n');
+      await writeFile(path.join(dir, '.claude', 'rules', 'sql-only.md'), '---\npaths: ["*.sql"]\n---\nUppercase SQL.\n');
+
+      const loaded = await loadMemory({ home: null, folder: dir, activePaths: ['src/index.js'] });
+      const byName = Object.fromEntries(loaded.map((f) => [path.basename(f.path), f]));
+      assert.equal(byName['global.md'].skippedByPath, undefined);
+      assert.ok(byName['global.md'].text.includes('Always be concise'));
+      assert.equal(byName['js-only.md'].skippedByPath, undefined);
+      assert.ok(byName['js-only.md'].text.includes('Use strict mode'));
+      assert.equal(byName['sql-only.md'].skippedByPath, true);
+      assert.equal(byName['sql-only.md'].text, '');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('caches loadHooks() in memory and invalidates when mtime/size changes', async () => {
+    clearHooksCache();
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'canto-hooks-cache-'));
+    try {
+      const hooksFile = path.join(dir, 'hooks.json');
+      await writeFile(hooksFile, JSON.stringify({ PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'echo v1' }] }] }));
+      const first = await loadHooks({ home: null, hooksFile });
+      const second = await loadHooks({ home: null, hooksFile });
+      assert.equal(first, second, 'returns exact cached object reference when file unchanged');
+      assert.equal(first.PreToolUse[0].hooks[0].command, 'echo v1');
+
+      await writeFile(hooksFile, JSON.stringify({ PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'echo v2-longer' }] }] }));
+      const third = await loadHooks({ home: null, hooksFile });
+      assert.notEqual(third, first, 'invalidates cache when file changes');
+      assert.equal(third.PreToolUse[0].hooks[0].command, 'echo v2-longer');
+    } finally {
+      clearHooksCache();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('scales step budget for heavy Auto Step 6-7, plan-build, and job turns', () => {
+    assert.deepEqual(stepBudgetFor({ routeStep: 3 }), { maxSteps: 30, warnAt: 6, checkInAt: 0 });
+    assert.deepEqual(stepBudgetFor({ routeStep: 6 }), { maxSteps: 50, warnAt: 8, checkInAt: 25 });
+    assert.deepEqual(stepBudgetFor({ approvePlan: true }), { maxSteps: 50, warnAt: 8, checkInAt: 25 });
+    assert.deepEqual(stepBudgetFor({ jobChat: true }), { maxSteps: 50, warnAt: 8, checkInAt: 25 });
   });
 });
