@@ -596,6 +596,7 @@ setInterval(async () => {
   if (!fresh) return;
   state.tasks = fresh.tasks;
   state.usage = fresh.usage;
+  if (fresh.skills) state.skills = fresh.skills;
   renderUsageBubble();
   state.providers = fresh.providers;
   for (const chat of fresh.chats) if (!state.chats.some((c) => c.id === chat.id)) state.chats.push(chat);
@@ -694,9 +695,12 @@ function initialSelection() {
   return fallback ? { provider: fallback.id, model: fallback.defaultModel } : {};
 }
 
-const initial = await api('state');
+const [initial, apiProviders] = await Promise.all([
+  api('state'),
+  api('api-providers').catch(() => ({ providers: [], presets: [] })),
+]);
 state.providers = initial.providers;
-state.apiProviders = await api('api-providers').catch(() => ({ providers: [], presets: [] }));
+state.apiProviders = apiProviders;
 state.chats = initial.chats;
 state.settings = initial.settings;
 state.usage = initial.usage;

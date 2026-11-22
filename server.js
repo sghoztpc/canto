@@ -7,7 +7,7 @@ import { readFile, writeFile, rename, mkdir, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { antigravity, getAntigravityUsage } from './lib/antigravity.js';
+import { antigravity, getAntigravityUsage, setAntigravityCacheFile } from './lib/antigravity.js';
 import { PRESETS, API_PREFIX, createApiProvider, createApiStore, getRateLimits, setModelCacheFile, setRateLimitFile } from './lib/apiproviders.js';
 import { createArtifactStore } from './lib/artifacts.js';
 import { createAttachmentStore } from './lib/attachments.js';
@@ -88,8 +88,11 @@ providers.antigravity = antigravity; // Gemini through the user's Antigravity si
 
 // API providers (DeepSeek and any other OpenAI-style service), each one a provider of its own.
 const apiStore = createApiStore(dataPath('api-providers.json'));
-await setRateLimitFile(dataPath('rate-limits.json'));
-await setModelCacheFile(dataPath('models-cache.json')); // Every provider's model list, read at most once a day.
+await Promise.all([
+  setRateLimitFile(dataPath('rate-limits.json')),
+  setModelCacheFile(dataPath('models-cache.json')),
+  setAntigravityCacheFile(dataPath('antigravity-models-cache.json')),
+]);
 // The models Canto has already put in the team (data\placed.json), so one the user took out stays out.
 let placedSeen = await readFile(dataPath('placed.json'), 'utf8').then(JSON.parse).catch(() => []);
 if (!Array.isArray(placedSeen)) placedSeen = [];
@@ -223,7 +226,8 @@ async function claudeCodeFolders() {
 
 // Claude Code's skills and commands, found where Claude Code keeps them. Only the index is
 // kept here. Each group can be switched off; a group missing from skillGroups is on.
-let skills = { scanned: 0, items: [] };
+let skills = await readFile(dataPath('skills-cache.json'), 'utf8').then(JSON.parse).catch(() => ({ scanned: 0, items: [] }));
+if (!Array.isArray(skills?.items)) skills = { scanned: 0, items: [] };
 let skillGroups = await loadJson('skill-groups.json', {});
 // Skills Canto leaves out, though Claude Code keeps them. json-canvas makes Obsidian .canvas
 // files; in a chat, tables and charts are drawn by Canto itself (see public/charts.js).
@@ -239,8 +243,13 @@ async function scanSkills() {
   const found = (await findClaudeSkills({ home: os.homedir(), localAppData: process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'), extra: ponytailSkills(ROOT) }))
     .filter((s) => !HIDDEN_SKILLS.has(s.name) && (!PLUGIN_CORE[s.group] || PLUGIN_CORE[s.group].has(s.name)));
   skills = { scanned: Date.now(), items: assignCommands(found, [...RESERVED_COMMANDS, ...plugins.map((p) => p.name)]) };
+  await saveJson('skills-cache.json', skills).catch((err) => console.warn('Could not save skills cache:', err.message));
 }
-await scanSkills().catch((err) => console.error('Could not read Claude Code skills:', err.message));
+// Refresh skills in the background when a disk cache exists; otherwise scan immediately.
+const skillsReady = skills.items.length
+  ? (void scanSkills().catch((err) => console.error('Could not read Claude Code skills:', err.message)), Promise.resolve())
+  : scanSkills().catch((err) => console.error('Could not read Claude Code skills:', err.message));
+await skillsReady;
 const findSkill = (command) => skills.items.find((s) => s.command === command && skillGroups[s.group] !== false);
 function skillSummary() {
   const groups = new Map();
@@ -566,6 +575,9 @@ process.on('exit', () => { for (const shell of shells) { try { shell.kill(); } c
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`Canto is running at http://localhost:${PORT}`);
+  // Pre-warm slow provider availability (agy CLI, claude CLI) in the background right after bind.
+  void providers.antigravity.available().catch((err) => console.warn('Antigravity warm-up failed:', err.message));
+  void providers.claude.available().catch((err) => console.warn('Claude warm-up failed:', err.message));
   // A minute after start (OmniRoute and the API hosts are up by then): list entries whose model is gone.
   setTimeout(() => checkDeadModels().catch((err) => console.error('Dead-model check failed:', err.message)), 60_000).unref();
   tickSchedule();
