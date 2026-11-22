@@ -216,7 +216,7 @@ export function createComposer({
       setInput('');
       closeSlash();
       const arg = (verifyMatch[1] ?? '').trim();
-      if (!arg) { setVerifyCmd?.(undefined); return; }
+      if (!arg || /^(on|auto)$/i.test(arg)) { setVerifyCmd?.('auto'); return; }
       setVerifyCmd?.(/^(off|none|clear)$/i.test(arg) ? null : arg);
       return;
     }

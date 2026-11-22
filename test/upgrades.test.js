@@ -8,6 +8,7 @@ import { isParallelReadCall, toModelMessages, PARALLEL_READ_TOOLS, MAX_PARALLEL_
 import { buildRepoMap, extractSymbols, repoMapPrompt } from '../lib/repomap.js';
 import { mergeSettings } from '../lib/settings.js';
 import { resolveInside, ToolError } from '../lib/tools.js';
+import { detectVerifyCmd } from '../lib/verify.js';
 
 describe('Upgrade 1: Parallel Read-Only Tool Calls', () => {
   it('identifies parallel read-only calls and rejects mutating or malformed calls', () => {
@@ -221,5 +222,29 @@ describe('Compact Mode Menu Defaults', () => {
     assert.equal(bad.defaultContext, 'dev');
     assert.equal(bad.defaultTeam, 'off');
     assert.equal(bad.defaultVerifyCmd, 'npm test');
+  });
+
+  it('auto-detects project verify commands from workspace files', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'canto-verify-detect-'));
+    try {
+      assert.equal(await detectVerifyCmd(dir), null);
+      await writeFile(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1' } }));
+      assert.equal(await detectVerifyCmd(dir), null);
+      await writeFile(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'node --test' } }));
+      assert.equal(await detectVerifyCmd(dir), 'npm test');
+      await writeFile(path.join(dir, 'package.json'), JSON.stringify({ scripts: { verify: 'node scripts/verify.mjs', test: 'node --test' } }));
+      assert.equal(await detectVerifyCmd(dir), 'npm run verify');
+      await rm(path.join(dir, 'package.json'));
+      await writeFile(path.join(dir, 'pyproject.toml'), '[tool.pytest]\n');
+      assert.equal(await detectVerifyCmd(dir), 'pytest');
+      await rm(path.join(dir, 'pyproject.toml'));
+      await writeFile(path.join(dir, 'Cargo.toml'), '[package]\n');
+      assert.equal(await detectVerifyCmd(dir), 'cargo test');
+      await rm(path.join(dir, 'Cargo.toml'));
+      await writeFile(path.join(dir, 'go.mod'), 'module example\n');
+      assert.equal(await detectVerifyCmd(dir), 'go test ./...');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

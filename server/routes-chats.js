@@ -289,7 +289,7 @@ export function createChatRoutes(ctx) {
         if (chat.busy) return sendJson(res, 409, { error: 'Wait for the current reply to finish.' });
         try {
           const nextWorkspace = body.workspace === null ? null : await validateWorkspace(body.workspace);
-          if (chat.workspace && nextWorkspace !== chat.workspace) delete chat.verifyCmd;
+          if (chat.workspace && nextWorkspace !== chat.workspace && chat.verifyCmd !== 'auto') delete chat.verifyCmd;
           chat.workspace = nextWorkspace;
         } catch (err) {
           if (!(err instanceof ToolError)) throw err;
@@ -307,7 +307,10 @@ export function createChatRoutes(ctx) {
       else if (CONTEXT_PRESETS.includes(body.context)) chat.context = body.context;
       if (body.team === 'auto' || body.team === 'off') chat.team = body.team;
       if (body.verifyCmd === null || body.verifyCmd === '') delete chat.verifyCmd;
-      else if (typeof body.verifyCmd === 'string' && body.verifyCmd.trim()) chat.verifyCmd = body.verifyCmd.trim().slice(0, 300);
+      else if (typeof body.verifyCmd === 'string' && body.verifyCmd.trim()) {
+        const trimmed = body.verifyCmd.trim().slice(0, 300);
+        chat.verifyCmd = /^auto$/i.test(trimmed) ? 'auto' : trimmed;
+      }
       if (body.projectId === null) delete chat.projectId;
       else if (getProjects().some((p) => p.id === body.projectId)) chat.projectId = body.projectId;
       if (body.scheduled === false) { delete chat.scheduled; delete chat.taskId; }

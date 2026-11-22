@@ -29,6 +29,7 @@ import {
 } from '../lib/sessionmemory.js';
 import { loadStandard, standardBrief } from '../lib/standards.js';
 import { execute } from '../lib/tools.js';
+import { detectVerifyCmd } from '../lib/verify.js';
 import { planTask } from './tools-and-agents.js';
 
 const textToolCall = (text) => invokeToolCall(text) ?? dsmlToolCall(text) ?? jsonToolCall(text);
@@ -509,14 +510,21 @@ export function createTurnRunner(ctx) {
         if (abort.signal.aborted) break;
         if (!calls.length) {
           if (!unattended && body.auto !== true && chat.verifyCmd && workspace?.length && editedSinceVerify && verifyRetries < MAX_VERIFY_RETRIES) {
+            const resolvedVerify = chat.verifyCmd === 'auto'
+              ? await detectVerifyCmd(workspace[0]).catch(() => null)
+              : chat.verifyCmd;
+            if (!resolvedVerify) {
+              finished = true;
+              break;
+            }
             editedSinceVerify = false;
             verifyRetries++;
             const verifyPart = {
               t: 'tool',
               id: randomUUID(),
               name: 'verify',
-              args: { command: chat.verifyCmd },
-              summary: `Verify: ${chat.verifyCmd}`,
+              args: { command: resolvedVerify },
+              summary: `Verify: ${resolvedVerify}`,
               status: 'running',
               result: null,
             };
@@ -526,7 +534,7 @@ export function createTurnRunner(ctx) {
             if (hooksConfig) {
               const pre = await runHooks({
                 event: 'PreToolUse', hooksConfig, chatId: chat.id, workspace: workspace[0] ?? null,
-                toolName: 'run_command', toolArgs: { command: chat.verifyCmd },
+                toolName: 'run_command', toolArgs: { command: resolvedVerify },
               }).catch((err) => ({ blocked: false, reason: '', warnings: [err.message] }));
               for (const w of pre.warnings ?? []) console.warn(w);
               if (pre.blocked) {
@@ -540,7 +548,7 @@ export function createTurnRunner(ctx) {
             let out = '';
             let passed = false;
             try {
-              out = await execute(workspace, 'run_command', { command: chat.verifyCmd, timeout_seconds: 120 }, abort.signal);
+              out = await execute(workspace, 'run_command', { command: resolvedVerify, timeout_seconds: 120 }, abort.signal);
               passed = /^Exit code 0\.\r?\n/.test(out);
             } catch (err) {
               out = err.message;
@@ -548,7 +556,7 @@ export function createTurnRunner(ctx) {
             if (hooksConfig && !abort.signal.aborted) {
               await runHooks({
                 event: 'PostToolUse', hooksConfig, chatId: chat.id, workspace: workspace[0] ?? null,
-                toolName: 'run_command', toolArgs: { command: chat.verifyCmd }, toolResult: out,
+                toolName: 'run_command', toolArgs: { command: resolvedVerify }, toolResult: out,
               }).then((post) => { for (const w of post.warnings ?? []) console.warn(w); })
                 .catch((err) => console.warn('PostToolUse hook failed:', err.message));
             }

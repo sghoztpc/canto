@@ -156,10 +156,46 @@ export function createShellControls({
     }
   }
 
+  function verifyPillsRow(curVerify) {
+    const isAuto = curVerify === 'auto';
+    const isCustom = !!curVerify && !isAuto;
+    const shortCustom = isCustom && curVerify.length > 12 ? `${curVerify.slice(0, 11)}…` : curVerify;
+    const autoBtn = el('button', {
+      type: 'button',
+      className: `mode-pill${isAuto ? ' on' : ''}`,
+      textContent: 'Auto',
+      title: 'Auto-detect test/verify command (npm run verify, npm test, pytest, cargo test, go test)',
+      onclick: () => setVerifyCmd('auto'),
+    });
+    autoBtn.dataset.focusKey = 'verify:auto';
+    autoBtn.setAttribute('aria-pressed', String(isAuto));
+    const offBtn = el('button', {
+      type: 'button',
+      className: `mode-pill${!curVerify ? ' on' : ''}`,
+      textContent: 'Off',
+      title: 'Do not auto-run verify after edits',
+      onclick: () => setVerifyCmd(null),
+    });
+    offBtn.dataset.focusKey = 'verify:off';
+    offBtn.setAttribute('aria-pressed', String(!curVerify));
+    const customBtn = el('button', {
+      type: 'button',
+      className: `mode-pill${isCustom ? ' on' : ''}`,
+      textContent: isCustom ? shortCustom : '✎',
+      title: isCustom ? `Custom verify: "${curVerify}". Click to edit.` : 'Set a custom verify command',
+      onclick: () => { closeModeMenu(); setVerifyCmd(undefined); },
+    });
+    customBtn.dataset.focusKey = 'verify:custom';
+    customBtn.setAttribute('aria-label', isCustom ? `Edit custom verify command: ${curVerify}` : 'Set a custom verify command');
+    customBtn.setAttribute('aria-pressed', String(isCustom));
+    return el('div', { className: 'mode-compact-row' },
+      el('span', { className: 'mode-compact-label', textContent: 'Verify' }),
+      el('span', { className: 'mode-pills' }, autoBtn, offBtn, customBtn));
+  }
+
   function compactControls() {
     const curCtx = chatContextPreset();
     const curTeam = chatTeam();
-    const curVerify = chatVerifyCmd();
     const pills = (group, items, active, onPick) => el('span', { className: 'mode-pills' }, ...items.map(([val, label, title]) => {
       const b = el('button', { type: 'button', className: `mode-pill${active === val ? ' on' : ''}`, textContent: label, title: title ?? label });
       b.dataset.focusKey = `${group}:${val ?? 'off'}`;
@@ -173,30 +209,7 @@ export function createShellControls({
     const teamRow = el('div', { className: 'mode-compact-row' },
       el('span', { className: 'mode-compact-label', textContent: 'Team' }),
       pills('team', [['auto', 'Auto', 'Multiple free models split work'], ['off', 'Off', 'Single model answers']], curTeam, setTeam));
-    const shortVerify = curVerify && curVerify.length > 18 ? `${curVerify.slice(0, 17)}…` : curVerify;
-    const verifyBtn = el('button', {
-      type: 'button',
-      className: `mode-pill${curVerify ? ' on' : ''}`,
-      textContent: shortVerify ?? 'Off',
-      title: curVerify ? `Auto-runs "${curVerify}" after edits. Click to edit.` : 'Click to set a verify command',
-      onclick: () => { closeModeMenu(); setVerifyCmd(undefined); },
-    });
-    verifyBtn.dataset.focusKey = 'verify:set';
-    verifyBtn.setAttribute('aria-pressed', String(!!curVerify));
-    const clearBtn = el('button', {
-      type: 'button',
-      className: 'mode-pill',
-      textContent: '×',
-      title: 'Turn verify off',
-      'aria-label': 'Turn verify off',
-      onclick: () => setVerifyCmd(null),
-    });
-    clearBtn.dataset.focusKey = 'verify:clear';
-    const verifyActions = el('span', { className: 'mode-pills' }, verifyBtn, ...(curVerify ? [clearBtn] : []));
-    const verifyRow = el('div', { className: 'mode-compact-row' },
-      el('span', { className: 'mode-compact-label', textContent: 'Verify' }),
-      verifyActions);
-    return el('div', { className: 'mode-compact-group' }, ctxRow, teamRow, verifyRow);
+    return el('div', { className: 'mode-compact-group' }, ctxRow, teamRow, verifyPillsRow(chatVerifyCmd()));
   }
 
   function defaultsMatch() {
@@ -282,13 +295,16 @@ export function createShellControls({
     if (!state.chat) return;
     let next = value;
     if (next === undefined) {
-      const entered = prompt('Command to auto-run after file edits (leave empty to turn off):', chatVerifyCmd() ?? '');
+      const current = chatVerifyCmd();
+      const entered = prompt('Custom command to auto-run after file edits (leave empty to turn off, or type "auto"):', current && current !== 'auto' ? current : '');
       if (entered === null) return;
       next = entered.trim().slice(0, 300) || null;
     } else if (typeof next === 'string') {
       next = next.trim().slice(0, 300) || null;
     }
+    if (next && /^auto$/i.test(next)) next = 'auto';
     const previous = state.chat.verifyCmd ?? null;
+    if (next === previous) return;
     if (next) state.chat.verifyCmd = next;
     else delete state.chat.verifyCmd;
     renderMode();
