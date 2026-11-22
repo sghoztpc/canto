@@ -8,6 +8,7 @@ import { parseArtifact } from '../lib/artifacts.js';
 import {
   fitMessages, fitRatioFor, compactBoundaryMessages, foundSoFar, withExtraContext, WRAP_UP_NOTE,
 } from '../lib/contextsize.js';
+import { loadHooks, runHooks } from '../lib/hooks.js';
 import { jobSummary, readJob, beginPlanning, setJobState } from '../lib/jobs.js';
 import { PLANNING_PROMPT, isApproval, startsJob } from '../lib/jobstate.js';
 import { learnerDigest, recordProgress } from '../lib/learner.js';
@@ -527,6 +528,12 @@ export function createTurnRunner(ctx) {
         }
       }
       if (!unattended) {
+        if (!errored && !abort.signal.aborted) {
+          void loadHooks({ home: os.homedir(), hooksFile: dataPath('hooks.json') })
+            .then((hooksConfig) => runHooks({ event: 'Stop', hooksConfig, chatId: chat.id, workspace: chat.workspace ?? null }))
+            .then((stopRes) => { for (const w of stopRes.warnings ?? []) console.warn(w); })
+            .catch((err) => console.warn('Stop hook failed:', err.message));
+        }
         void jobFollowUp(chat, { aborted: abort.signal.aborted, errored, auto: body.auto === true, toolCalls: turn.parts.filter((p) => p.t === 'tool' && !p.agent).length, usage: turn.usage, model: `${turn.provider}:${turn.model}` })
           .catch((err) => console.error('Job follow-up failed:', err.message));
       }

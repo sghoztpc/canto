@@ -373,7 +373,7 @@ export function createSidePanel({ $, el, state, api, showFatal, folderName, send
     };
     const rows = info.files.map((f) => el('div', { className: 'memory-file' },
       el('div', { className: 'memory-head' },
-        el('span', { className: 'file-diff-tag', textContent: f.importedBy ? 'Imported' : MEMORY_SCOPES[f.scope] }),
+        el('span', { className: 'file-diff-tag', textContent: f.importedBy ? 'Imported' : f.rule ? `${MEMORY_SCOPES[f.scope]} rule` : MEMORY_SCOPES[f.scope] }),
         el('span', { className: 'memory-size', textContent: `${(f.size / 1024).toFixed(1)} KB${f.truncated ? ', cut off' : ''}` }),
         button('Open', () => open(f.path))),
       el('div', { className: 'memory-path', textContent: f.path, title: f.importedBy ? `Imported by ${f.importedBy}` : f.path })));

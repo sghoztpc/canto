@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { agentReport, agentRole, agentSystem, loadAgents } from '../lib/agents.js';
 import { dsmlToolCall } from '../lib/apiproviders.js';
+import { loadHooks, runHooks } from '../lib/hooks.js';
 import { readImages, ImageError } from '../lib/images.js';
 import { classRankOf, roundOutcome } from '../lib/jobguards.js';
 import { LOCK_REFUSAL, isLocked } from '../lib/jobloop.js';
@@ -187,6 +188,16 @@ export function createToolsAndAgents(ctx) {
       emit({ type: 'tool_running', id: part.id });
     }
 
+    const hooksConfig = await loadHooks({ home: os.homedir(), hooksFile: dataPath('hooks.json') }).catch(() => null);
+    if (hooksConfig) {
+      const pre = await runHooks({
+        event: 'PreToolUse', hooksConfig, chatId: chat.id, workspace: workspace?.[0] ?? null,
+        toolName: call.name, toolArgs: call.args,
+      }).catch((err) => ({ blocked: false, reason: '', warnings: [err.message] }));
+      for (const w of pre.warnings ?? []) console.warn(w);
+      if (pre.blocked) return finish('denied', `Blocked by PreToolUse hook: ${pre.reason}`);
+    }
+
     try {
       const tracked = prepared.kind === 'edit' && !isConnector;
       const before = tracked ? await snapshot(workspace, call.args.path).catch(() => null) : null;
@@ -207,6 +218,13 @@ export function createToolsAndAgents(ctx) {
           : call.name === 'read_images'
           ? await runReadImages(readRoots, call.args, signal)
           : await execute(readRoots, call.name, call.args, signal);
+      if (hooksConfig && !signal.aborted) {
+        await runHooks({
+          event: 'PostToolUse', hooksConfig, chatId: chat.id, workspace: workspace?.[0] ?? null,
+          toolName: call.name, toolArgs: call.args, toolResult: result,
+        }).then((post) => { for (const w of post.warnings ?? []) console.warn(w); })
+          .catch((err) => console.warn('PostToolUse hook failed:', err.message));
+      }
       if (before) {
         const after = await snapshot(workspace, call.args.path).catch(() => null);
         part.change = { path: before.path, before: before.text, after: after?.text ?? null, ...(before.skipped || after?.skipped ? { skipped: before.skipped ?? after.skipped } : {}) };
@@ -451,7 +469,8 @@ export function createToolsAndAgents(ctx) {
       route.ms = Date.now() - started;
       route.finished = finished;
       logAgentRun(chat, route);
-      return agentReport({ agent, observed: route.observed, steps: route.steps, text: text.trim(), finished, ran: candidate, passed });
+      const files = reply.parts.filter((p) => p.t === 'tool' && typeof p.args?.path === 'string').map((p) => p.args.path);
+      return agentReport({ agent, observed: route.observed, steps: route.steps, text: text.trim(), finished, ran: candidate, passed, files });
     }
     route.ms = Date.now() - started;
     route.error = 'every model failed';
