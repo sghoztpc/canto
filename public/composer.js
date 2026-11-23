@@ -97,6 +97,7 @@ export function createComposer({
     { name: '/context', help: 'See where this chat\'s tokens go', run: () => openPanel('memory') },
     { name: '/init', help: 'Have the model write a CLAUDE.md for this folder', run: () => runInit() },
     { name: '/undo', help: 'Restore files from the last edit turn', run: () => undoEdits() },
+    { name: '/reload', help: 'Reload the Canto window', run: () => location.reload() },
     { name: '/verify', help: 'Auto-run a test/check command after edits (or /verify off)', run: () => { setInput('/verify '); input.focus(); } },
   ];
 

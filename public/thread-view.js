@@ -129,12 +129,13 @@ export function createThreadView({
     return card;
   }
 
-  function askApproval(card, event) {
+  function askApproval(card, event, onDecide) {
     setToolState(card, 'waiting');
     card.open = true;
     const decide = async (decision) => {
       ask.remove();
       setToolState(card, decision === 'deny' ? 'denied' : 'running');
+      onDecide?.(decision);
       try {
         await api(`chats/${state.chat.id}/approve`, { method: 'POST', body: { id: event.id, decision } });
       } catch (err) {
@@ -166,7 +167,12 @@ export function createThreadView({
     return button;
   }
 
-  const messageText = (message) => message.parts.filter((p) => p.t === 'text').map((p) => p.display ?? p.text).join('\n\n').trim();
+  const messageText = (message) => message.parts
+    .filter((p) => p.t === 'text')
+    .map((p) => (message.role === 'assistant' ? cleanAssistantText(p.display ?? p.text) : (p.display ?? p.text)))
+    .filter(Boolean)
+    .join('\n\n')
+    .trim();
 
   async function copyMessage(message, button) {
     const copied = await copyText(messageText(message));
@@ -273,6 +279,134 @@ export function createThreadView({
 
   const thoughtLabel = (part) => (part.ms ? `Thought for ${Math.max(1, Math.round(part.ms / 1000))} s` : 'Thought');
 
+  // Strip leaked raw tool-call wrapper tags from free/open models (outside fenced code blocks, including unclosed trailing fences).
+  const LEAKED_TAG_RE = /<\/?(?:[a-z0-9_-]+:)?(?:tool_call|function_call|tool_use|tool_response)\b[^>]*>|<\|(?:tool_call|tool_calls_section_begin|tool_calls_section_end|call_begin|call_end)\|>/gi;
+  const PARTIAL_TAG_RE = /<(?:\/?(?:[a-z0-9_-]+:)?[a-z0-9_-]*|\|[a-z0-9_-]*\|?)$/i;
+  function cleanAssistantText(raw, { streaming = false } = {}) {
+    const text = String(raw ?? '');
+    if (!text) return '';
+    const segments = text.split(/(```[\s\S]*?(?:```|$))/g);
+    const cleaned = segments.map((seg, i) => {
+      if (i % 2 === 1) return seg;
+      let out = seg.replace(LEAKED_TAG_RE, '');
+      if (streaming && i === segments.length - 1) out = out.replace(PARTIAL_TAG_RE, '');
+      return out;
+    }).join('');
+    return cleaned.trim();
+  }
+
+  function summarizeTools(tools) {
+    if (!tools.length) return '';
+    const counts = new Map();
+    for (const t of tools) {
+      const raw = String(t.summary || t.name || 'tool').trim();
+      const key = raw.includes(' · ') ? raw.split(' · ')[0].trim() : (t.name || raw);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const entries = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    const top = entries.slice(0, 2).map(([k, n]) => (n > 1 ? `${k} ×${n}` : k));
+    if (entries.length > 2) top.push(`+${entries.length - 2} more`);
+    return top.join(', ');
+  }
+
+  function processSummaryText(items, live = false) {
+    const tools = items.filter((p) => p.t === 'tool');
+    const thoughts = items.filter((p) => p.t === 'thinking');
+    const totalMs = thoughts.reduce((sum, p) => sum + (Number(p.ms) || 0), 0);
+    const secs = totalMs > 0 ? Math.max(1, Math.round(totalMs / 1000)) : 0;
+    const running = tools.find((t) => t.status === 'running');
+    const waiting = tools.find((t) => t.status === 'waiting');
+    const failed = tools.filter((t) => t.status === 'error').length;
+
+    if (live) {
+      const pieces = [waiting ? 'Needs approval' : 'Working…'];
+      if (tools.length) pieces.push(`${tools.length} step${tools.length === 1 ? '' : 's'}`);
+      const activeLabel = (waiting || running)?.summary;
+      if (activeLabel) pieces.push(activeLabel);
+      return pieces.join(' · ');
+    }
+    const pieces = [];
+    if (secs) pieces.push(tools.length ? `Worked ${secs} s` : `Thought ${secs} s`);
+    if (tools.length) {
+      const desc = summarizeTools(tools);
+      pieces.push(`${tools.length} step${tools.length === 1 ? '' : 's'}${desc ? ` (${desc})` : ''}`);
+    } else if (!secs && thoughts.length) {
+      pieces.push(`Thought (${thoughts.length})`);
+    }
+    if (failed) pieces.push(`${failed} failed`);
+    return pieces.join(' · ') || 'Process';
+  }
+
+  function processStatus(items, live = false) {
+    const tools = items.filter((p) => p.t === 'tool');
+    if (tools.some((t) => t.status === 'waiting')) return 'waiting';
+    if (live) return 'running';
+    if (tools.some((t) => t.status === 'error')) return 'error';
+    if (tools.some((t) => t.status === 'denied' || t.status === 'cancelled')) return 'cancelled';
+    return 'ok';
+  }
+
+  function createLiveProcess() {
+    const items = [];
+    const node = el('details', { className: 'process-group live' });
+    const mark = el('i', { className: 'process-mark', textContent: '✻' });
+    const label = el('span', { className: 'process-label', textContent: 'Working…' });
+    const summary = el('summary', {}, mark, label);
+    summary.addEventListener('click', () => { node.dataset.touched = 'true'; });
+    const body = el('div', { className: 'process-body' });
+    node.append(summary, body);
+
+    let isLive = true;
+    const update = () => {
+      const status = processStatus(items, isLive);
+      node.dataset.status = status;
+      node.classList.toggle('live', isLive && status !== 'waiting');
+      mark.textContent = STATE_MARK[status] ?? '✻';
+      label.textContent = processSummaryText(items, isLive);
+      if (status === 'waiting' || status === 'error') node.open = true;
+    };
+    const add = (part, childNode) => {
+      items.push(part);
+      body.append(childNode);
+      if (items.length === 1 && part.t === 'thinking' && state.settings.thinkingOpen) node.open = true;
+      update();
+    };
+    const finish = () => {
+      if (!isLive) return;
+      isLive = false;
+      if (items.length === 1 && items[0].t === 'thinking' && body.firstElementChild) {
+        node.replaceWith(body.firstElementChild);
+        return;
+      }
+      update();
+      const status = processStatus(items, false);
+      if (!node.dataset.touched && status !== 'waiting' && status !== 'error') node.open = false;
+    };
+    return { node, body, items, add, update, finish };
+  }
+
+  function processGroupCard(items) {
+    if (items.length === 1 && items[0].t === 'thinking') return thoughtCard(items[0]);
+    const status = processStatus(items, false);
+    const node = el('details', { className: 'process-group', open: status === 'waiting' || status === 'error' });
+    node.dataset.status = status;
+    const summary = el('summary', {},
+      el('i', { className: 'process-mark', textContent: STATE_MARK[status] ?? '✓' }),
+      el('span', { className: 'process-label', textContent: processSummaryText(items, false) }));
+    const body = el('div', { className: 'process-body' });
+    for (const part of items) {
+      if (part.t === 'thinking') {
+        body.append(thoughtCard(part));
+      } else if (part.t === 'tool') {
+        const card = toolCard(part);
+        body.append(card);
+        if (part.status === 'waiting') askApproval(card, { id: part.id, name: part.name, args: part.args });
+      }
+    }
+    node.append(summary, body);
+    return node;
+  }
+
   function thoughtCard(part, live = false) {
     const card = el('details', { className: `thought${live ? ' live' : ''}`, open: live || !!state.settings.thinkingOpen });
     const summary = el('summary', {}, el('i', { className: 'thought-mark', textContent: '✻' }), el('span', { className: 'thought-label', textContent: live ? 'Thinking…' : thoughtLabel(part) }));
@@ -294,32 +428,43 @@ export function createThreadView({
   function renderAssistant(message) {
     const box = el('div', { className: 'msg assistant' });
     if (message.id) box.dataset.mid = message.id;
+    let proc = [];
+    const flushProcess = () => {
+      if (!proc.length) return;
+      box.append(processGroupCard(proc));
+      proc = [];
+    };
     for (const part of message.parts) {
-      if (part.t === 'thinking') {
-        box.append(thoughtCard(part));
+      if (part.t === 'thinking' || part.t === 'tool') {
+        proc.push(part);
       } else if (part.t === 'text') {
+        const cleaned = cleanAssistantText(part.text);
+        if (!cleaned) continue; // Ignore empty or leaked-tag-only text chunks without splitting the process group.
+        flushProcess();
         const text = el('div', { className: 'text' });
-        text.innerHTML = markdown(part.text);
+        text.innerHTML = markdown(cleaned);
         box.append(text);
       } else if (part.t === 'theme' && themeById[part.id]) {
+        flushProcess();
         box.append(themeCard(part.id));
-      } else if (part.t === 'tool') {
-        const card = toolCard(part);
-        box.append(card);
-        if (part.status === 'waiting') askApproval(card, { id: part.id, name: part.name, args: part.args });
       } else if (part.t === 'progress') {
+        flushProcess();
         box.append(progressNote(part));
       } else if (part.t === 'team') {
+        flushProcess();
         box.append(teamCard(part));
       } else if (part.t === 'blockers') {
+        flushProcess();
         box.append(blockersCard(part, {
           onSignin: (item) => api('access/signin', { method: 'POST', body: { url: item.url, chatId: state.chat?.id } }),
           onAnswer: (item, answer) => api(`chats/${state.chat.id}/job/blocker`, { method: 'POST', body: { url: item.url, answer } }),
         }));
       } else if (part.t === 'artifact' && part.id) {
+        flushProcess();
         box.append(artifactCard(part));
       }
     }
+    flushProcess();
     box.append(modelTag(message), messageActions(message));
     return box;
   }
@@ -393,6 +538,7 @@ export function createThreadView({
     themeCard, refreshThemeCards, modelTag,
     labelled, setToolState, toolCard, changeLink, askApproval,
     messageActions, artifactCard, thoughtLabel, thoughtCard, progressNote,
+    cleanAssistantText, createLiveProcess,
     renderUser, renderAssistant, renderThread, showError,
   };
 }

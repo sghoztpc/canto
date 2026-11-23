@@ -331,7 +331,7 @@ export function createSettings({ dialog, getProviders, getSettings, updateSettin
     return wrap;
   }
 
-  const PROVIDER_GROUPS = [['claude', 'Claude'], ['antigravity', 'Antigravity'], ['free', 'Free'], ['paid', 'Paid'], ['grading', 'Grading']];
+  const PROVIDER_GROUPS = [['claude', 'Claude'], ['antigravity', 'Antigravity'], ['codex', 'Codex'], ['free', 'Free'], ['paid', 'Paid'], ['grading', 'Grading']];
 
   function providerKeyBox(p) {
     const id = p.id.replace(/^api-/, '');

@@ -1146,3 +1146,148 @@ body[data-ui="light"] {
     text-overflow: ellipsis;
   }
 }
+
+/* ---------------- Compact 5x3 Theme Picker Drawer ---------------- */
+#picker-wrap.open > #picker { padding: 8px 10px 9px; }
+#picker .picker-head { margin-bottom: 6px; font-size: 12px; gap: 8px; }
+#picker .picker-head .hint { font-size: 11px; }
+#picker-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.swatch {
+  padding: 3px;
+  border-radius: 8px;
+  gap: 3px;
+}
+.swatch canvas {
+  height: 36px;
+  border-radius: 5px;
+}
+.swatch .swatch-name,
+.swatch span {
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 800px) {
+  #picker-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); max-height: min(220px, 42vh); }
+}
+@media (max-width: 520px) {
+  #picker-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* ---------------- Compact Model Menu & Flyouts ---------------- */
+.menu-panel.main.compact { width: 248px; padding: 5px; }
+.menu-panel.flyout.compact { width: 240px; padding: 5px; }
+.menu-panel.compact .menu-row { padding: 4px 8px; font-size: 13px; gap: 6px; }
+.menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-panel.compact .menu-sep { margin: 4px 4px; }
+.menu-panel.compact .menu-heading { margin: 3px 8px 2px; font-size: 11px; }
+.menu-panel.compact .menu-note { margin: 4px 8px 2px; font-size: 11px; line-height: 1.35; }
+.menu-panel.compact .menu-chip { font-size: 10.5px; padding: 0 6px; }
+.menu-panel.compact .menu-hint { font-size: 11.5px; max-width: 110px; }
+.menu-toggle {
+  display: block; width: 100%; margin-top: 3px; padding: 4px 8px; border: 0; border-top: 1px solid var(--line);
+  border-radius: 0 0 6px 6px; background: none; text-align: left; font-size: 11.5px; color: var(--muted); cursor: pointer;
+}
+.menu-toggle.free-group {
+  display: flex; align-items: center; gap: 6px; margin-top: 2px; padding: 4px 8px;
+  border-top: 1px solid var(--line); border-radius: 6px; font-size: 12.5px; color: var(--ink);
+}
+.menu-toggle:hover, .menu-toggle:focus-visible { background: var(--hover); color: var(--ink); outline: none; }
+.menu-toggle:focus-visible { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.menu-footer { display: flex; gap: 4px; }
+.menu-foot-btn {
+  flex: 1; min-width: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 5px;
+  padding: 4px 6px; border: 0; border-radius: 7px; background: none;
+  font-size: 12px; color: var(--muted); cursor: pointer; white-space: nowrap;
+}
+.menu-foot-btn .menu-hint { flex: 0 1 auto; min-width: 0; }
+.menu-foot-btn:hover, .menu-foot-btn:focus-visible { background: var(--hover); color: var(--ink); outline: none; }
+.menu-foot-btn:focus-visible { box-shadow: inset 0 0 0 1.5px var(--accent); }
+
+/* ---------------- Compact ADHD-Friendly Process Pill ---------------- */
+.process-group { margin: 0 0 10px; font-size: 12.5px; color: var(--muted); }
+.process-group > summary {
+  display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
+  padding: 3px 10px 3px 8px; border: 1px solid var(--line); border-radius: 8px;
+  background: color-mix(in srgb, var(--glass-strong) 72%, transparent);
+  cursor: pointer; list-style: none; user-select: none;
+}
+.process-group > summary::-webkit-details-marker { display: none; }
+.process-group > summary:hover { background: var(--hover); color: var(--ink); }
+.process-group > summary::after { content: '›'; margin-left: 2px; flex: none; transition: transform .15s; }
+.process-group[open] > summary::after { transform: rotate(90deg); }
+.process-mark { flex: none; font-style: normal; display: inline-block; width: 13px; text-align: center; color: var(--accent); }
+.process-group.live .process-mark { animation: spin 2.2s linear infinite; }
+.process-group[data-status="error"] .process-mark,
+.process-group[data-status="cancelled"] .process-mark { color: var(--danger); }
+.process-group[data-status="waiting"] > summary { border-color: var(--accent); color: var(--ink); }
+.process-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.process-body {
+  margin: 6px 0 2px 8px; padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--line);
+}
+.process-body .thought { margin: 0 0 4px; font-size: 12px; }
+.process-body .tool { margin: 4px 0; border-radius: 7px; }
+.process-body .tool > summary { padding: 4px 8px; font-size: 12px; gap: 6px; }
+.process-body .tool .label { font-size: 11.5px; }
+
+/* ---------------- Komorebi Tiling & Narrow Window Fixes ---------------- */
+#usage-panel { max-width: calc(100vw - 24px); }
+@media (max-width: 800px) {
+  #sidebar { z-index: 25; transition: transform .25s var(--ease), top .18s var(--ease); }
+  body.autohide-top.top-show #sidebar,
+  body.autohide-top.top-show #side-panel { top: 44px; }
+  body.panel-open #dock {
+    margin-left: auto;
+    margin-right: auto;
+  }
+}
+@media (max-width: 460px) {
+  #composer {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  #input {
+    flex: 1 0 100%;
+    order: -1;
+    width: 100%;
+    padding-bottom: 6px;
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  }
+  #send {
+    margin-left: auto;
+  }
+  #model-menu, #plus-menu, #mode-menu {
+    bottom: calc(100% + 6px);
+  }
+}
+@media (max-width: 480px) {
+  .set-nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    padding: 6px 10px;
+    overflow: visible;
+  }
+  .set-tab {
+    text-align: center;
+    padding: 5px 6px;
+    font-size: 12.5px;
+  }
+  .set-body {
+    padding: 12px 12px 18px;
+  }
+}
+@media (max-height: 480px) {
+  .set-top { padding: 8px 12px 8px 16px; }
+  .set-body { padding-top: 10px; padding-bottom: 14px; }
+  .set-body textarea.set-input { max-height: 68px; }
+}

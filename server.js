@@ -11,7 +11,7 @@ import { antigravity, getAntigravityUsage, setAntigravityCacheFile } from './lib
 import { PRESETS, API_PREFIX, createApiProvider, createApiStore, getRateLimits, setModelCacheFile, setRateLimitFile } from './lib/apiproviders.js';
 import { createArtifactStore } from './lib/artifacts.js';
 import { createAttachmentStore } from './lib/attachments.js';
-import { codex } from './lib/codex.js';
+import { codex, getCodexUsage } from './lib/codex.js';
 import { ConnectorManager, connectorSummary as summarizeConnectors } from './lib/connectors.js';
 import { createCooldowns, restLabel } from './lib/cooldowns.js';
 import { emptyProfile } from './lib/learner.js';
@@ -83,7 +83,7 @@ async function saveSettings() {
 const dataPath = (name) => path.join(ROOT, 'data', name);
 setOmniRouteKeyFile(dataPath('omniroute.json'));
 providers.omniroute = omniroute;
-providers.codex = codex; // The Codex plan, through OmniRoute (lib/codex.js).
+providers.codex = codex; // The Codex plan, through the signed-in Codex CLI directly (lib/codex.js).
 providers.antigravity = antigravity; // Gemini through the user's Antigravity sign-in in OmniRoute (lib/antigravity.js).
 
 // API providers (DeepSeek and any other OpenAI-style service), each one a provider of its own.
@@ -131,7 +131,7 @@ async function refreshProviderUsage() {
     const apis = await apiStore.load();
     const deepseek = apis.find((c) => c.id === 'deepseek');
     const keyless = apis.filter((c) => PRESETS[c.preset]?.keyless && !PRESETS[c.preset]?.keyOptional).map((c) => c.name.replace(/\s*\(free\)$/i, ''));
-    providerUsage = { at: Date.now(), list: await readProviderUsage({ omniBase: omni?.base, omniKey: omni?.key, deepseek, keyless, rateLimits: getRateLimits(), antigravity: getAntigravityUsage() }) };
+    providerUsage = { at: Date.now(), list: await readProviderUsage({ omniBase: omni?.base, omniKey: omni?.key, deepseek, keyless, rateLimits: getRateLimits(), antigravity: getAntigravityUsage(), codex: getCodexUsage() }) };
   } catch (err) { console.error('Could not read provider usage:', err.message); }
 }
 refreshProviderUsage();

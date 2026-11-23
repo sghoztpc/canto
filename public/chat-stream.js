@@ -15,6 +15,7 @@ export function createChatStream({
     themeCard, refreshThemeCards, modelTag,
     labelled, setToolState, toolCard, changeLink, askApproval,
     messageActions, artifactCard, thoughtLabel, thoughtCard, progressNote,
+    cleanAssistantText, createLiveProcess,
     renderUser, renderThread,
   } = threadView;
 
@@ -212,35 +213,63 @@ export function createChatStream({
 
     const parts = [];
     state.liveParts = parts;
+    let liveProc = null;
+    const ensureProcess = () => {
+      if (!liveProc) {
+        liveProc = createLiveProcess();
+        box.append(liveProc.node);
+      }
+      return liveProc;
+    };
+    const closeProcess = () => {
+      if (!liveProc) return;
+      liveProc.finish();
+      liveProc = null;
+    };
+
     let textNode = null;
     let textPart = null;
     let shown = 0;
     let typing = false;
-    const render = () => {
-      if (!textNode) return;
+    const render = (final = false) => {
+      if (!textPart) return;
+      const full = cleanAssistantText(textPart.text, { streaming: !final });
+      const visible = (final ? full : full.slice(0, shown)).trim();
+      if (!visible) {
+        textNode?.remove();
+        textNode = null;
+        return;
+      }
+      if (!textNode) {
+        closeProcess();
+        textNode = el('div', { className: 'text' });
+        box.append(textNode);
+      }
       const stick = nearBottom();
-      textNode.innerHTML = markdown(textPart.text.slice(0, shown));
+      textNode.innerHTML = markdown(visible);
       if (stick) toBottom();
     };
     const type = () => {
       typing = false;
-      if (!textPart || shown >= textPart.text.length) return;
-      shown = Math.min(textPart.text.length, shown + Math.max(1, Math.ceil((textPart.text.length - shown) / 40)));
-      render();
+      if (!textPart) return;
+      const len = cleanAssistantText(textPart.text, { streaming: true }).length;
+      if (shown >= len) return;
+      shown = Math.min(len, shown + Math.max(1, Math.ceil((len - shown) / 40)));
+      render(false);
       typing = true;
       requestAnimationFrame(type);
     };
-    const paint = () => {
+    const paint = (final = true) => {
       if (!textPart) return;
-      shown = textPart.text.length;
-      render();
+      shown = cleanAssistantText(textPart.text, { streaming: !final }).length;
+      render(final);
     };
     const finishTyping = async () => {
       const started = performance.now();
-      while (textPart && shown < textPart.text.length && performance.now() - started < 1500 && !abort.signal.aborted) {
+      while (textPart && shown < cleanAssistantText(textPart.text, { streaming: false }).length && performance.now() - started < 1500 && !abort.signal.aborted) {
         await new Promise((r) => { requestAnimationFrame(r); setTimeout(r, 60); });
       }
-      paint();
+      paint(true);
     };
 
     let thoughtPart = null;
@@ -262,7 +291,7 @@ export function createChatStream({
           thoughtPart = { t: 'thinking', text: '' };
           parts.push(thoughtPart);
           thoughtNode = thoughtCard(thoughtPart, true);
-          box.append(thoughtNode);
+          ensureProcess().add(thoughtPart, thoughtNode);
         }
         thoughtPart.text += event.text;
         const stick = nearBottom();
@@ -270,6 +299,7 @@ export function createChatStream({
         if (stick) toBottom();
       } else if (event.type === 'thinking_done') {
         finishThought(event.ms);
+        liveProc?.update();
       } else if (event.type === 'start') {
         chat.title = event.title;
         const entry = state.chats.find((c) => c.id === chat.id);
@@ -287,17 +317,17 @@ export function createChatStream({
         if (parts.at(-1)?.t !== 'text') {
           paint();
           textPart = { t: 'text', text: '' };
+          textNode = null;
           shown = 0;
           parts.push(textPart);
-          textNode = el('div', { className: 'text' });
-          box.append(textNode);
         }
         textPart.text += event.text;
-        if (state.settings.typing === false) paint();
+        if (state.settings.typing === false) paint(false);
         else if (!typing) { typing = true; requestAnimationFrame(type); }
       } else if (event.type === 'theme') {
         paint();
         thinking.remove();
+        closeProcess();
         parts.push({ t: 'theme', id: event.id });
         chat.theme = event.id;
         chat.frost = true;
@@ -310,21 +340,31 @@ export function createChatStream({
       } else if (event.type === 'picker') {
         paint();
         thinking.remove();
+        closeProcess();
         parts.push({ t: 'picker' });
         openPicker();
       } else if (event.type === 'tool_start') {
         paint();
         thinking.remove();
-        const part = { t: 'tool', id: event.id, name: event.name, args: event.args, summary: event.summary, status: 'running', result: '', ...(event.parallel ? { parallel: true } : {}) };
+        const part = { t: 'tool', id: event.id, name: event.name, args: event.args, summary: event.summary, status: event.approval ? 'waiting' : 'running', result: '', ...(event.parallel ? { parallel: true } : {}) };
         parts.push(part);
         const card = toolCard(part);
-        box.append(card);
-        if (event.approval) askApproval(card, event);
+        ensureProcess().add(part, card);
+        if (event.approval) {
+          askApproval(card, event, (decision) => {
+            part.status = decision === 'deny' ? 'denied' : 'running';
+            liveProc?.update();
+          });
+          liveProc?.update();
+        }
         refreshPanel();
         toBottom();
       } else if (event.type === 'tool_running') {
+        const part = parts.find((p) => p.id === event.id);
+        if (part) part.status = 'running';
         const card = box.querySelector(`.tool[data-id="${event.id}"]`);
         if (card) { setToolState(card, 'running'); card.open = false; }
+        liveProc?.update();
       } else if (event.type === 'tool_result') {
         const part = parts.find((p) => p.id === event.id);
         if (part) Object.assign(part, { status: event.status, result: event.result, ...(event.change ? { change: event.change } : {}) });
@@ -338,18 +378,22 @@ export function createChatStream({
           card.querySelector('.detail').append(...labelled('Result', event.result));
           if (event.status === 'error') card.open = true;
         }
+        liveProc?.update();
       } else if (event.type === 'step') {
-        box.append(thinking);
+        if (!liveProc) box.append(thinking);
+        else liveProc.update();
         toBottom();
       } else if (event.type === 'artifact') {
         paint();
         thinking.remove();
+        closeProcess();
         const part = { t: 'artifact', id: event.id, title: event.title, kind: event.kind };
         parts.push(part);
         box.append(artifactCard(part));
         toBottom();
       } else if (event.type === 'progress') {
         paint();
+        closeProcess();
         const { type, ...fields } = event;
         const part = { t: 'progress', ...fields };
         parts.push(part);
@@ -358,6 +402,7 @@ export function createChatStream({
       } else if (event.type === 'team') {
         paint();
         thinking.remove();
+        closeProcess();
         const at = parts.findIndex((p) => p.t === 'team');
         if (at < 0) {
           parts.push(event.part);
@@ -420,7 +465,7 @@ export function createChatStream({
     thinking.remove();
     finishThought(undefined);
     for (const part of parts) {
-      if (part.t !== 'tool' || part.status !== 'running') continue;
+      if (part.t !== 'tool' || (part.status !== 'running' && part.status !== 'waiting')) continue;
       part.status = 'cancelled';
       part.result = 'Cancelled: the user stopped this turn.';
       const card = box.querySelector(`.tool[data-id="${part.id}"]`);
@@ -429,6 +474,7 @@ export function createChatStream({
         setToolState(card, 'cancelled');
       }
     }
+    closeProcess();
     if (parts.length) {
       const message = { id: turnId, at: Date.now(), role: 'assistant', parts, provider: routed?.provider ?? provider, model: routed?.model ?? model, effort: routed?.effort ?? turnEffort, ...(notice ? { notice } : {}), ...(wire ? { wire } : {}), ...(routed ? { route: { step: routed.step, cls: routed.cls, effort: routed.effort, why: routed.why, by: routed.by } } : {}) };
       chat.messages.push(message);

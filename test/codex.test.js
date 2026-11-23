@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { codex, codexCatalog, codexWireModel, CODEX_EFFORTS } from '../lib/codex.js';
+import { codex, codexCatalog, codexWireModel, CODEX_EFFORTS, formatCodexPrompt, parseCodexEvent, cleanCodexEnv } from '../lib/codex.js';
 import { pickModels } from '../lib/omniroute.js';
 import { DEFAULT_TEAM, parseEntry, resolveChain, validTeam } from '../lib/team.js';
 import { classOf } from '../lib/levels.js';
@@ -60,29 +60,32 @@ test('the class of a Codex model comes from the lists, and its menu name reads w
   assert.ok(classOf('codex', 'gpt-6.2-astra'));
 });
 
-test('streaming sends cx/<model>-<effort> to OmniRoute and no effort parameter', async () => {
-  const sent = [];
-  const realFetch = globalThis.fetch;
-  process.env.OMNIROUTE_API_KEY = 'test-key';
-  globalThis.fetch = async (url, init) => {
-    if (String(url).endsWith('/api/health')) return new Response('{}', { status: 200 });
-    if (String(url).endsWith('/v1/models')) return new Response(JSON.stringify({ data: ids.map((id) => ({ id })) }), { status: 200 });
-    sent.push(JSON.parse(init.body));
-    return new Response('data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n', { status: 200 });
-  };
-  try {
-    let wire = null;
-    const out = [];
-    for await (const chunk of codex.stream({ system: 's', messages: [{ role: 'user', text: 'hi' }], model: 'gpt-6.2-astra', effort: 'max', onModel: (m) => { wire = m; } })) out.push(chunk);
-    assert.deepEqual(out, ['OK']);
-    assert.equal(wire, 'gpt-6.2-astra-max');
-    assert.equal(sent[0].model, 'cx/gpt-6.2-astra-max');
-    assert.ok(!('reasoning_effort' in sent[0]) && !('effort' in sent[0]));
-  } finally { globalThis.fetch = realFetch; delete process.env.OMNIROUTE_API_KEY; }
+// lib/codex.js runs the Codex CLI directly now (no OmniRoute). These check its pieces without starting the CLI:
+// a unit test must never reach the user's real Codex account.
+test('direct Codex CLI: effort naming, the prompt, the JSON events, and an environment without secrets', () => {
+  assert.equal(codexWireModel('gpt-6.2-astra', 'max', { 'gpt-6.2-astra': ['high', 'max'] }), 'gpt-6.2-astra-max');
+  assert.equal(codexWireModel('gpt-6.2-astra', 'max', { 'gpt-6.2-astra': ['high'] }), 'gpt-6.2-astra'); // no such variant
+  // The prompt: the system part first, then one message as is, or several as a transcript.
+  assert.equal(formatCodexPrompt({ system: 'Be brief.', messages: [{ role: 'user', text: 'hi' }] }), 'System instructions:\nBe brief.\n\nhi');
+  const many = formatCodexPrompt({ messages: [{ role: 'user', text: 'a' }, { role: 'assistant', text: 'b' }, { role: 'user', text: 'c' }] });
+  assert.match(many, /User: a\n\nAssistant: b\n\nUser: c$/);
+  // JSON events from "codex exec --json".
+  assert.deepEqual(parseCodexEvent(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', id: 'm1', text: 'OK' } })), { kind: 'message', id: 'm1', text: 'OK' });
+  assert.deepEqual(parseCodexEvent(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 2, cached_input_tokens: 4 } })), { kind: 'done', usage: { calls: 1, input: 10, output: 2, cacheRead: 4 } });
+  assert.equal(parseCodexEvent(JSON.stringify({ type: 'turn.failed', error: { message: 'limit' } })).message, 'limit');
+  assert.equal(parseCodexEvent('not json'), null);
+  // Codex acting by itself (a shell command, a file change...) is reported so the run can be stopped; harmless items are not.
+  assert.deepEqual(parseCodexEvent(JSON.stringify({ type: 'item.started', item: { type: 'command_execution', command: 'dir' } })), { kind: 'unexpected', itemType: 'command_execution' });
+  assert.deepEqual(parseCodexEvent(JSON.stringify({ type: 'item.completed', item: { type: 'file_change' } })), { kind: 'unexpected', itemType: 'file_change' });
+  assert.equal(parseCodexEvent(JSON.stringify({ type: 'item.started', item: { type: 'todo_list' } })), null);
+  assert.equal(parseCodexEvent(JSON.stringify({ type: 'item.completed', item: { type: 'reasoning', text: 'x' } })), null);
+  // The child process gets only the variables it needs: no API keys or tokens from Canto's own environment.
+  const env = cleanCodexEnv({ PATH: 'p', CODEX_HOME: 'c', OPENAI_API_KEY: 'k', OMNIROUTE_API_KEY: 'k2', GITHUB_TOKEN: 't' });
+  assert.deepEqual(Object.keys(env).sort(), ['CODEX_HOME', 'PATH']);
+  assert.equal(typeof codex.stream, 'function');
 });
 
-test('classOf sorts Codex by family: Astra heavy, Sol and Terra standard, Luna light', async () => {
-  const { classOf } = await import('../lib/levels.js');
+test('classOf sorts Codex by family: Astra heavy, Sol and Terra standard, Luna light', () => {
   assert.equal(classOf('codex', 'gpt-6.2-astra'), 'heavy');
   assert.equal(classOf('codex', 'gpt-6-astra'), 'heavy');
   assert.equal(classOf('codex', 'gpt-6.2-sol'), 'standard');

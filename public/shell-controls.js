@@ -84,6 +84,8 @@ export function createShellControls({
   }
 
   $('workspace-chip').onclick = () => ($('workspace-panel').hidden ? chooseFolder() : closeWorkspacePanel());
+  const reloadBtn = $('reload-button');
+  if (reloadBtn) reloadBtn.onclick = () => location.reload();
   $('workspace-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const value = $('workspace-input').value.trim().replace(/^"(.*)"$/, '$1');
