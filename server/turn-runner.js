@@ -18,6 +18,7 @@ import {
   MarkerStream, toModelMessages, buildSystemPrompt, describeConnectors,
   invokeToolCall, jsonToolCall, CONTINUE, isParallelReadCall, MAX_PARALLEL_READS,
 } from '../lib/markers.js';
+import { learnedMemoryPrompt, readSnapshot } from '../lib/learnstore.js';
 import { loadMemory, memoryPrompt } from '../lib/memory.js';
 import { modeOf, modePrompt, contextOf, contextPrompt } from '../lib/modes.js';
 import { ponytailApplies, ponytailPrompt } from '../lib/ponytail.js';
@@ -150,8 +151,22 @@ export function createTurnRunner(ctx) {
       projectName: project?.name,
       projectInstructions: project?.instructions,
       unattended,
+      learning: !unattended && !!settings.learning,
     };
     const core = buildSystemPrompt(themes, chat.theme, options);
+    // Learned memory is read once, at the chat's first prompt, and kept on the chat. Writes made
+    // later go to disk only, so this chat's system prompt stays byte-identical and the cache holds.
+    let learnedBlock = '';
+    if (options.learning) {
+      if (!chat.learned) {
+        const snap = await readSnapshot(dataPath('learning')).catch((err) => {
+          console.error('Could not read learned memory:', err.message);
+          return null; // Not kept, so the next prompt tries again.
+        });
+        if (snap) chat.learned ??= snap; // Two calls racing at chat start keep the first snapshot.
+      }
+      learnedBlock = learnedMemoryPrompt(chat.learned);
+    }
     let sessionMemBlock = '';
     if (!unattended && !compact && chat.workspace) {
       const cached = sessionMemCache.get(chat.id);
@@ -167,14 +182,14 @@ export function createTurnRunner(ctx) {
     const modeAndContext = unattended ? '' : modePrompt(modeOf(chat)) + contextPrompt(contextOf(chat));
     const parts = {
       connectors: describeConnectors(connectorTools).length,
-      memory: memoryPrompt(memory).length + sessionMemBlock.length,
+      memory: memoryPrompt(memory).length + sessionMemBlock.length + learnedBlock.length,
       repoMap: repoMapBlock.length,
       ponytail: ponytail.length,
       mode: modeAndContext.length,
       agents: access[0] ? agentsPrompt(agents, teamChains()).length : 0,
     };
     parts.core = core.length - parts.connectors - parts.agents;
-    return { text: core + memoryPrompt(memory) + sessionMemBlock + repoMapBlock + ponytail + modeAndContext, parts, repoMapText };
+    return { text: core + memoryPrompt(memory) + learnedBlock + sessionMemBlock + repoMapBlock + ponytail + modeAndContext, parts, repoMapText };
   }
 
   async function runTurn(req, res, chat, body, { unattended = false } = {}) {

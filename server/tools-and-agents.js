@@ -13,6 +13,7 @@ import { LOCK_REFUSAL, isLocked } from '../lib/jobloop.js';
 import { runJobTool, readJob, readCostLines } from '../lib/jobs.js';
 import { PLAN_REFUSAL, refusedWhilePlanning } from '../lib/jobstate.js';
 import { recordOutcome, learnedOrder } from '../lib/learnorder.js';
+import { MemoryError, runMemoryTool } from '../lib/learnstore.js';
 import { capEffort, effortPrompt, LADDER } from '../lib/levels.js';
 import { MarkerStream, parseToolCall, toModelMessages, invokeToolCall, jsonToolCall, CONTINUE } from '../lib/markers.js';
 import { decide, isReadOnlyConnectorTool, modeOf } from '../lib/modes.js';
@@ -113,6 +114,7 @@ export function createToolsAndAgents(ctx) {
     const isUseSkill = call.name === 'use_skill';
     const isDelegate = call.name === 'delegate';
     const isJob = call.name === 'job';
+    const isMemory = call.name === 'memory';
     const extraRoots = !sub && workspace && (READ_FILE_TOOLS.includes(call.name) || call.name === 'read_images') ? [findingsDirOf(dataPath('jobs'), chat.id), dropDirOf(chat.id)].filter(Boolean) : [];
     const readRoots = extraRoots.length ? [...workspace, ...extraRoots] : workspace;
     let prepared;
@@ -141,6 +143,14 @@ export function createToolsAndAgents(ctx) {
         prepared = { kind: 'read', summary: `Delegate to ${agent.name} (${agent.role === 'searchers' ? 'searcher' : 'subagent'})`, approval: false };
       } else if (isJob) {
         prepared = { kind: 'read', summary: `Job checklist: ${String(call.args?.action ?? '').slice(0, 20)}`, approval: false };
+      } else if (isMemory) {
+        if (!settings.learning) throw new ToolError('Learning is switched off in Settings, General, so nothing is saved.');
+        if (modeOf(chat) === 'plan') throw new ToolError('Plan mode changes nothing, so memory is not saved now. Save it after the user approves the plan.');
+        // The summary shows what is being saved, so the user sees every memory write in the chat.
+        const ops = Array.isArray(call.args?.ops) ? call.args.ops : [];
+        const first = ops.map((o) => (typeof o?.text === 'string' ? o.text : typeof o?.old === 'string' ? `remove "${o.old}"` : '')).find(Boolean) ?? '';
+        const more = ops.length > 1 ? ` (+${ops.length - 1} more)` : '';
+        prepared = { kind: 'read', summary: `Save to memory: ${first.replace(/\s+/g, ' ').slice(0, 80)}${more}`, approval: false };
       } else if (isLookup) {
         prepared = { kind: 'read', summary: `Look up the ${String(call.args?.connector ?? '').slice(0, 30)} connector's tools`, approval: false };
       } else if (isFindSkill || isUseSkill) {
@@ -211,6 +221,9 @@ export function createToolsAndAgents(ctx) {
         ? await delegate(chat, workspace, call.args.plan_build === true ? { ...agent, maxSteps: PLAN_BUILD_STEPS } : agent, call.args.task, part, turn, emit, signal, onUsage)
         : isJob
         ? await runJobTool(dataPath('jobs'), chat.id, call.args).catch((err) => { throw err instanceof ToolError ? err : new ToolError(`The job file could not be used: ${err.code ?? err.message}`); })
+        : isMemory
+        ? await runMemoryTool(dataPath('learning'), call.args, turn, { why: 'memory tool', chatId: chat.id, model: turn.model ?? null })
+          .catch((err) => { throw err instanceof MemoryError ? new ToolError(err.message) : err; })
         : isLookup
         ? connectors.describe(String(call.args?.connector ?? ''), call.args?.tools)
         : isFindSkill

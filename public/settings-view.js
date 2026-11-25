@@ -565,6 +565,7 @@ export function createSettings({ dialog, getProviders, getSettings, updateSettin
       heading('Skills and agents'),
       card(
         toggle('Skills on their own', 'The model finds a fitting skill by itself. Off: only slash commands start skills.', 'autoSkills'),
+        toggle('Learning', 'Canto saves small facts about you and your setup with its memory tool, and new chats start with them. Off: nothing is saved or loaded.', 'learning'),
         toggle('Subagents', 'The Smart Orchestrator agents and the searcher. Need a connected folder. Write @agent-architect to run one.', 'orchestrator')),
       ...claudeSkillRows(),
       heading('Plugins'),
