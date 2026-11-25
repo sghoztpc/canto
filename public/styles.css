@@ -220,6 +220,24 @@ body.own-frame .side-head button { app-region: no-drag; -webkit-app-region: no-d
 .memory-head .btn { margin-left: auto; padding: 3px 10px; font-size: 12px; }
 .memory-size { color: var(--muted); font-size: 12px; }
 .memory-path { margin-top: 4px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }
+.journey { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.journey h3 { margin: 0; font-size: 13px; }
+.journey h4 { margin: 4px 0 0; font-size: 12px; color: var(--muted); font-weight: 600; }
+.journey-row { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--glass-strong); display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.journey-row.pending { border-color: var(--accent); }
+.journey-row.undone { opacity: .6; }
+.journey-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
+.journey-head .btn { padding: 2px 9px; font-size: 12px; }
+.journey-head .btn:first-of-type { margin-left: auto; }
+.journey-store { font-weight: 600; }
+.journey-time, .journey-meta { color: var(--muted); font-size: 11.5px; margin: 0; }
+.journey-line { display: flex; gap: 6px; font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; min-width: 0; }
+.journey-line.add .diff-sign { color: #3fa66b; }
+.journey-line.del .diff-sign { color: #d9534f; }
+.journey-line.del > span:last-child { text-decoration: line-through; color: var(--muted); }
+.journey-op { flex: none; color: var(--muted); }
+.journey-chat { margin: 6px 0; max-width: 100%; }
+.journey-chat .journey { margin-top: 0; border-top: 0; }
 .context-box { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 3px; }
 .context-box h3 { margin: 0 0 4px; font-size: 13px; }
 .context-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.1fr); gap: 8px; font-size: 12.5px; }

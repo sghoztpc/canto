@@ -40,6 +40,21 @@ export const TEAM_FIXTURE = {
   ],
 };
 
+// The learned-memory journey as GET /api/learning returns it: one waiting change, a long entry,
+// an undone change and its undo line.
+const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+export const JOURNEY_FIXTURE = {
+  pending: [{ id: uuid(9), at: new Date(now - 60_000).toISOString(), why: 'memory tool', model: 'api-kilo:kilo-auto/free', chatId: 'c1',
+    ops: [{ op: 'patch', store: 'user', old: 'Prefers numbered steps', text: 'Prefers short numbered steps with a time estimate for each one' }] }],
+  entries: [
+    { id: uuid(4), at: new Date(now - 120_000).toISOString(), kind: 'undo', target: 'notes', why: 'You undid a change', model: null, undoOf: uuid(3), added: [], removed: ['Vault lives in My Drive'], more: 0, undone: false, canUndo: false },
+    { id: uuid(3), at: new Date(now - 300_000).toISOString(), kind: 'memory', target: 'notes', why: 'memory tool', model: 'claude:claude-sonnet-5-5', added: ['Vault lives in My Drive'], removed: [], more: 0, undone: true, canUndo: false },
+    { id: uuid(2), at: new Date(now - 900_000).toISOString(), kind: 'memory', target: 'user', why: 'memory tool', model: 'api-groq:openai/gpt-oss-120b-with-a-long-model-name',
+      added: ['Year 3 Data Science student at a university in Hanoi; strong with PC hardware and Windows, a beginner at coding (mostly Python), often up late at night'], removed: ['Year 3 student'], more: 0, undone: false, canUndo: true },
+    { id: uuid(1), at: new Date(now - 3_600_000).toISOString(), kind: 'memory', target: 'user', why: 'You approved it', model: null, added: ['Prefers numbered steps'], removed: [], more: 2, undone: false, canUndo: true },
+  ],
+};
+
 // Each screen: how to open it from a fresh page. All read-only clicks.
 const SETTINGS = ['General', 'Appearance', 'Models', 'Usage', 'Tools', 'About'];
 const SCREENS = [
@@ -63,6 +78,19 @@ const SCREENS = [
     await p.locator('.team-thread').first().waitFor();
   } },
   // A real terminal starts here, and ends when the page closes.
+  // "What Canto learned", drawn from JOURNEY_FIXTURE (the real /api/learning is not read).
+  { name: 'memory panel', open: async (p) => {
+    await p.route('**/api/learning', (r) => r.fulfill({ json: JOURNEY_FIXTURE }));
+    await p.evaluate(() => document.getElementById('memory-button').click());
+    await p.locator('.journey-row').first().waitFor();
+  } },
+  { name: 'journey in chat', open: async (p) => {
+    await p.route('**/api/learning', (r) => r.fulfill({ json: JOURNEY_FIXTURE }));
+    await p.locator('#input').fill('/journey');
+    await p.locator('#input').press('Escape');
+    await p.evaluate(() => document.getElementById('composer').requestSubmit());
+    await p.locator('.journey-chat .journey-row').first().waitFor();
+  } },
   { name: 'terminal', open: async (p) => { await p.evaluate(() => document.getElementById('terminal-button').click()); await p.locator('.term-screen .xterm-screen').waitFor(); await p.waitForTimeout(1500); } },
   ...SETTINGS.map((section) => ({
     name: `settings: ${section}`,

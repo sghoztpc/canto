@@ -566,6 +566,7 @@ export function createSettings({ dialog, getProviders, getSettings, updateSettin
       card(
         toggle('Skills on their own', 'The model finds a fitting skill by itself. Off: only slash commands start skills.', 'autoSkills'),
         toggle('Learning', 'Canto saves small facts about you and your setup with its memory tool, and new chats start with them. Off: nothing is saved or loaded.', 'learning'),
+        toggle('Ask me before saving memories too', 'Memory changes wait in the Memory tab, under What Canto learned, until you approve them. Off: they save at once and you can undo them there.', 'askBeforeMemory'),
         toggle('Subagents', 'The Smart Orchestrator agents and the searcher. Need a connected folder. Write @agent-architect to run one.', 'orchestrator')),
       ...claudeSkillRows(),
       heading('Plugins'),

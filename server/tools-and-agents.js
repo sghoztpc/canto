@@ -150,7 +150,7 @@ export function createToolsAndAgents(ctx) {
         const ops = Array.isArray(call.args?.ops) ? call.args.ops : [];
         const first = ops.map((o) => (typeof o?.text === 'string' ? o.text : typeof o?.old === 'string' ? `remove "${o.old}"` : '')).find(Boolean) ?? '';
         const more = ops.length > 1 ? ` (+${ops.length - 1} more)` : '';
-        prepared = { kind: 'read', summary: `Save to memory: ${first.replace(/\s+/g, ' ').slice(0, 80)}${more}`, approval: false };
+        prepared = { kind: 'read', summary: `${settings.askBeforeMemory ? 'Suggest for memory' : 'Save to memory'}: ${first.replace(/\s+/g, ' ').slice(0, 80)}${more}`, approval: false };
       } else if (isLookup) {
         prepared = { kind: 'read', summary: `Look up the ${String(call.args?.connector ?? '').slice(0, 30)} connector's tools`, approval: false };
       } else if (isFindSkill || isUseSkill) {
@@ -222,7 +222,7 @@ export function createToolsAndAgents(ctx) {
         : isJob
         ? await runJobTool(dataPath('jobs'), chat.id, call.args).catch((err) => { throw err instanceof ToolError ? err : new ToolError(`The job file could not be used: ${err.code ?? err.message}`); })
         : isMemory
-        ? await runMemoryTool(dataPath('learning'), call.args, turn, { why: 'memory tool', chatId: chat.id, model: turn.model ?? null })
+        ? await runMemoryTool(dataPath('learning'), call.args, turn, { why: 'memory tool', chatId: chat.id, model: turn.model ?? null, ask: !!settings.askBeforeMemory })
           .catch((err) => { throw err instanceof MemoryError ? new ToolError(err.message) : err; })
         : isLookup
         ? connectors.describe(String(call.args?.connector ?? ''), call.args?.tools)

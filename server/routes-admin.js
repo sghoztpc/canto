@@ -10,6 +10,7 @@ import { validateConnector, connectorCommand } from '../lib/connectors.js';
 import { estimateTokens } from '../lib/contextsize.js';
 import { cleanCrews } from '../lib/crew.js';
 import { emptyProfile, learnerSummary } from '../lib/learner.js';
+import { MemoryError, approvePending, journeyList, listPending, rejectPending, undoJourney } from '../lib/learnstore.js';
 import { saveLearnedSkill } from '../lib/learnskill.js';
 import { hasOmniRouteKey, saveOmniRouteKey } from '../lib/omniroute.js';
 import { buildProviderList } from '../lib/providerlist.js';
@@ -502,6 +503,35 @@ export function createAdminRoutes(ctx) {
       else { learner = emptyProfile(); setLearner(learner); }
       await saveJson('learner.json', learner);
       sendJson(res, 200, learnerSummary(learner));
+      return true;
+    }
+
+    // ------------------------------------------------ learned memory: journey, undo, pending
+    // GET  /api/learning                      -> { entries (newest first), pending }
+    // POST /api/learning/journey/:id/undo     -> puts that store back as it was before the change
+    // POST /api/learning/pending/:id/approve  -> saves a waiting memory change
+    // DELETE /api/learning/pending/:id        -> drops it
+    if (segments[0] === 'learning') {
+      const dir = dataPath('learning');
+      const fail = (err) => {
+        if (!(err instanceof MemoryError)) throw err;
+        sendJson(res, err.conflict ? 409 : 400, { error: err.message });
+      };
+      try {
+        if (segments.length === 1 && req.method === 'GET') {
+          sendJson(res, 200, { entries: await journeyList(dir, { limit: 100 }), pending: await listPending(dir) });
+        } else if (segments.length === 4 && segments[1] === 'journey' && segments[3] === 'undo' && req.method === 'POST') {
+          sendJson(res, 200, await undoJourney(dir, segments[2]));
+        } else if (segments.length === 4 && segments[1] === 'pending' && segments[3] === 'approve' && req.method === 'POST') {
+          sendJson(res, 200, await approvePending(dir, segments[2]));
+        } else if (segments.length === 3 && segments[1] === 'pending' && req.method === 'DELETE') {
+          sendJson(res, 200, await rejectPending(dir, segments[2]));
+        } else {
+          sendJson(res, 404, { error: 'Not found' });
+        }
+      } catch (err) {
+        fail(err);
+      }
       return true;
     }
 

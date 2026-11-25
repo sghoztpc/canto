@@ -2,6 +2,7 @@
 // extracted from public/app.js (Tier 3).
 import { prettyModel } from './controls.js';
 import { countChanges, diffLines, fileChanges, hunks } from './diff.js';
+import { journeyBox } from './journey-view.js';
 
 const INIT_PROMPT = `Please look through this folder and create a CLAUDE.md file in it for future sessions. Include:
 1. The commands for building, running, linting and testing, including how to run a single test.
@@ -349,7 +350,7 @@ export function createSidePanel({ $, el, state, api, showFatal, folderName, send
     const box = el('div', { className: 'memory' }, el('p', { className: 'panel-empty', textContent: 'Looking for CLAUDE.md files…' }));
     if (state.chat) fillMemory(box, state.chat.id);
     else box.replaceChildren(el('p', { className: 'panel-empty', textContent: 'Start a chat to see the CLAUDE.md files it reads.' }));
-    return [box];
+    return [box, journeyBox({ el, api })];
   }
 
   async function fillMemory(box, chatId) {

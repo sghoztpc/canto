@@ -1,4 +1,5 @@
 // Theme picker, slash command menu, and composer input handling extracted from public/app.js (Tier 3).
+import { journeyBox } from './journey-view.js';
 import { Wallpaper } from './wallpapers.js';
 
 export function createComposer({
@@ -94,12 +95,19 @@ export function createComposer({
     { name: '/settings', help: 'Open settings', run: () => openSettings() },
     { name: '/new', help: 'Start a new chat', run: () => newChat() },
     { name: '/memory', help: 'See and edit the CLAUDE.md files this chat reads', run: () => openPanel('memory') },
+    { name: '/journey', help: 'See what Canto learned about you, with Undo', run: () => showJourney() },
     { name: '/context', help: 'See where this chat\'s tokens go', run: () => openPanel('memory') },
     { name: '/init', help: 'Have the model write a CLAUDE.md for this folder', run: () => runInit() },
     { name: '/undo', help: 'Restore files from the last edit turn', run: () => undoEdits() },
     { name: '/reload', help: 'Reload the Canto window', run: () => location.reload() },
     { name: '/verify', help: 'Auto-run a test/check command after edits (or /verify off)', run: () => { setInput('/verify '); input.focus(); } },
   ];
+
+  // The last 20 learned-memory changes, shown in the thread (not sent to the model).
+  function showJourney() {
+    $('thread').append(el('div', { className: 'journey-chat' }, journeyBox({ el, api, limit: 20, compact: true })));
+    $('scroller').scrollTop = $('scroller').scrollHeight;
+  }
 
   function closeSlash() { $('slash-menu').hidden = true; }
 
@@ -212,6 +220,7 @@ export function createComposer({
     if (directTheme) { setInput(''); applyTheme(directTheme.id, { point: centerOf($('composer')) }); return; }
 
     if (/^\/undo$/i.test(typed)) { setInput(''); closeSlash(); undoEdits?.(); return; }
+    if (/^\/journey$/i.test(typed)) { setInput(''); closeSlash(); showJourney(); return; }
     const verifyMatch = typed.match(/^\/verify(?:\s+([\s\S]+))?$/i);
     if (verifyMatch) {
       setInput('');
