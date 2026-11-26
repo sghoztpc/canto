@@ -467,7 +467,7 @@ export function createThreadView({
     }
     flushProcess();
     box.append(modelTag(message), messageActions(message));
-    const learned = message.learned ? learnedNote(el, message.learned) : null;
+    const learned = message.learned ? learnedNote(el, message.learned, api) : null;
     if (learned) box.append(learned);
     return box;
   }

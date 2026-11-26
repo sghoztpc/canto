@@ -1,6 +1,9 @@
 // "What Canto learned": the history of learned-memory changes (data/learning/journey.jsonl), newest
-// first, each with an Undo button, plus memory changes waiting for the user's OK (Approve / Reject).
+// first, each with an Undo button, plus memory changes waiting for the user's OK (Approve / Reject)
+// and skill suggestions (Save / Edit / Reject, see skill-proposal.js).
 // Used by the Memory tab and by the /journey chat command. All text goes in as textContent.
+import { skillProposalCard } from './skill-proposal.js';
+
 const STORE = { user: 'About you', notes: 'Notes about your setup' };
 
 const when = (at) => {
@@ -9,6 +12,9 @@ const when = (at) => {
 };
 
 function kindLabel(e) {
+  if (e.kind === 'skill') return e.action === 'patch' ? 'Skill changed' : 'Skill saved';
+  if (e.kind === 'skill-proposed') return 'Skill suggested';
+  if (e.kind === 'skill-rejected') return 'Skill rejected';
   if (e.kind === 'undo') return 'Undone';
   if (e.added.length && e.removed.length) return 'Changed';
   if (e.added.length) return 'Learned';
@@ -46,9 +52,12 @@ export function journeyBox({ el, api, limit = 100, compact = false }) {
     const row = el('div', { className: `journey-row${e.undone ? ' undone' : ''}` });
     const head = el('div', { className: 'journey-head' },
       el('span', { className: 'file-diff-tag', textContent: kindLabel(e) }),
-      el('span', { className: 'journey-store', textContent: STORE[e.target] ?? 'Memory' }),
+      el('span', { className: 'journey-store', textContent: e.skill ? `Skill: ${e.skill}` : STORE[e.target] ?? 'Memory' }),
       el('span', { className: 'journey-time', textContent: when(e.at) }));
-    if (e.canUndo) head.append(button('Undo', () => act(row, `learning/journey/${e.id}/undo`, 'POST', `Undo this change to "${STORE[e.target]}"?`)));
+    const undoText = e.skill
+      ? (e.action === 'new' ? `Remove the skill "${e.skill}"?` : `Put the skill "${e.skill}" back as it was?`)
+      : `Undo this change to "${STORE[e.target]}"?`;
+    if (e.canUndo) head.append(button('Undo', () => act(row, `learning/journey/${e.id}/undo`, 'POST', undoText)));
     else if (e.undone) head.append(el('span', { className: 'journey-time', textContent: 'undone' }));
     row.append(head, ...lines(e.removed, '−', 'del'), ...lines(e.added, '+', 'add'));
     if (e.more) row.append(note(`…and ${e.more} more`, 'journey-meta'));
@@ -84,6 +93,7 @@ export function journeyBox({ el, api, limit = 100, compact = false }) {
     box.replaceChildren(
       title(),
       ...(compact ? [] : [note('Small facts Canto saved about you and your setup. New chats start with them. Undo puts a list back the way it was before that change.', 'panel-note memory-intro')]),
+      ...(data.skills?.length ? [el('h4', { textContent: 'Skills Canto suggests' }), ...data.skills.map((p) => skillProposalCard({ el, api, p, onDone: load }))] : []),
       ...(data.pending.length ? [el('h4', { textContent: 'Waiting for your OK' }), ...data.pending.map(pendingRow)] : []),
       ...(entries.length ? entries.map(historyRow) : [note('Nothing learned yet.')]));
   }

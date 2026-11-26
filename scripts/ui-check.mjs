@@ -41,12 +41,26 @@ export const TEAM_FIXTURE = {
 };
 
 // The learned-memory journey as GET /api/learning returns it: one waiting change, a long entry,
-// an undone change and its undo line.
+// an undone change and its undo line, plus two skill suggestions (a new one and a change with a diff)
+// and the journey lines of a saved skill.
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const SKILL_BODY = '## Steps\n1. Run `node --test` once to see which test hangs.\n2. Add a timeout to the hanging test and close every server it opens.\n3. Run the whole suite again.\n\n## Pitfall\nA server left open keeps the test process alive, so always close it in a finally block (why: node waits for open handles).';
+const SKILL_MD = (name, desc, body) => `---\nname: ${name}\ndescription: "${desc}"\n---\n\n${body}\n`;
+export const SKILL_FIXTURE = [
+  { id: uuid(20), at: new Date(now - 30_000).toISOString(), action: 'new', name: 'fix-hanging-node-tests', description: 'Use when node --test runs hang or never finish on Windows, with a very long description that has to wrap over more than one line in a narrow tile.',
+    body: SKILL_BODY, why: 'Solved after eight tool calls in this chat', model: 'api-kilo:kilo-auto/free', chatId: 'c1', diff: null, before: null,
+    skillMd: SKILL_MD('fix-hanging-node-tests', 'Use when node --test runs hang.', SKILL_BODY) },
+  { id: uuid(21), at: new Date(now - 90_000).toISOString(), action: 'patch', name: 'deploy-canto', description: 'Use when deploying Canto to the installed copy.', body: 'step one\nstep two (new)', why: 'The chat found a missing step', model: 'omniroute:kr/free-model:free', chatId: 'c1',
+    skillMd: SKILL_MD('deploy-canto', 'Use when deploying Canto to the installed copy.', 'step one\nstep two (new)'), before: SKILL_MD('deploy-canto', 'Use when deploying Canto.', 'step one'),
+    diff: [{ t: ' ', text: '---' }, { t: ' ', text: 'name: deploy-canto' }, { t: '-', text: 'description: "Use when deploying Canto."' }, { t: '+', text: 'description: "Use when deploying Canto to the installed copy."' }, { t: ' ', text: '---' }, { t: ' ', text: '' }, { t: ' ', text: 'step one' }, { t: '+', text: 'step two (new) with a very long line that keeps going so that it has to wrap inside the diff box in a narrow window' }] },
+];
 export const JOURNEY_FIXTURE = {
+  skills: SKILL_FIXTURE,
   pending: [{ id: uuid(9), at: new Date(now - 60_000).toISOString(), why: 'memory tool', model: 'api-kilo:kilo-auto/free', chatId: 'c1',
     ops: [{ op: 'patch', store: 'user', old: 'Prefers numbered steps', text: 'Prefers short numbered steps with a time estimate for each one' }] }],
   entries: [
+    { id: uuid(6), at: new Date(now - 100_000).toISOString(), kind: 'skill', target: null, skill: 'fix-hanging-node-tests', action: 'new', why: 'Solved after eight tool calls', model: 'api-kilo:kilo-auto/free', added: [], removed: [], more: 0, approved: true, undone: false, canUndo: true },
+    { id: uuid(5), at: new Date(now - 110_000).toISOString(), kind: 'skill-proposed', target: null, skill: 'fix-hanging-node-tests', action: 'new', why: 'Solved after eight tool calls', model: 'api-kilo:kilo-auto/free', added: [], removed: [], more: 0, undone: false, canUndo: false },
     { id: uuid(4), at: new Date(now - 120_000).toISOString(), kind: 'undo', target: 'notes', why: 'You undid a change', model: null, undoOf: uuid(3), added: [], removed: ['Vault lives in My Drive'], more: 0, undone: false, canUndo: false },
     { id: uuid(3), at: new Date(now - 300_000).toISOString(), kind: 'memory', target: 'notes', why: 'memory tool', model: 'claude:claude-sonnet-5-5', added: ['Vault lives in My Drive'], removed: [], more: 0, undone: true, canUndo: false },
     { id: uuid(2), at: new Date(now - 900_000).toISOString(), kind: 'memory', target: 'user', why: 'memory tool', model: 'api-groq:openai/gpt-oss-120b-with-a-long-model-name',
@@ -91,6 +105,25 @@ const SCREENS = [
     await p.evaluate(() => document.getElementById('composer').requestSubmit());
     await p.locator('.journey-chat .journey-row').first().waitFor();
   } },
+  // The note under a reply after a review suggested two skills, both opened, the first in Edit.
+  { name: 'skill suggestion under a reply', open: async (p) => {
+    await p.route('**/api/learning', (r) => r.fulfill({ json: JOURNEY_FIXTURE }));
+    await p.evaluate(async (skills) => {
+      const { learnedNote } = await import('./learned-note.js');
+      const el = (tag, props = {}, ...children) => { const n = Object.assign(document.createElement(tag), props); n.append(...children); return n; };
+      const api = async (path) => (await fetch(`/api/${path}`)).json();
+      const box = document.createElement('div');
+      box.className = 'msg assistant';
+      box.append(learnedNote(el, { saved: 1, pending: 0, model: 'api-kilo:kilo-auto/free', skills: skills.map(({ id, name, action, why }) => ({ id, name, action, why })) }, api));
+      document.getElementById('thread').append(box);
+      for (const b of box.querySelectorAll('.learned-skill .learned-open')) b.click();
+    }, SKILL_FIXTURE);
+    await p.locator('.learned-skill .skill-proposal').nth(1).waitFor();
+    await p.evaluate(() => {
+      document.querySelectorAll('.learned-skill .skill-details').forEach((d) => { d.open = true; });
+      [...document.querySelectorAll('.learned-skill .skill-proposal button')].find((b) => b.textContent === 'Edit')?.click();
+    });
+  } },
   { name: 'terminal', open: async (p) => { await p.evaluate(() => document.getElementById('terminal-button').click()); await p.locator('.term-screen .xterm-screen').waitFor(); await p.waitForTimeout(1500); } },
   ...SETTINGS.map((section) => ({
     name: `settings: ${section}`,
@@ -118,6 +151,9 @@ function findProblems() {
   const visible = (el) => {
     const s = getComputedStyle(el);
     if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false;
+    // Inside a folded <details> (not its summary): Chrome still gives it a size, but it is not shown.
+    const folded = el.closest('details:not([open])');
+    if (folded && el.closest('summary')?.parentElement !== folded) return false;
     const r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return false;
     // Inside a box that clips (a closed drawer, a collapsed panel), it shows only where the box is.

@@ -10,7 +10,8 @@ import { validateConnector, connectorCommand } from '../lib/connectors.js';
 import { estimateTokens } from '../lib/contextsize.js';
 import { cleanCrews } from '../lib/crew.js';
 import { emptyProfile, learnerSummary } from '../lib/learner.js';
-import { MemoryError, approvePending, journeyList, listPending, rejectPending, undoJourney } from '../lib/learnstore.js';
+import { MemoryError, approvePending, journeyList, listPending, rejectPending } from '../lib/learnstore.js';
+import { listSkillProposals, rejectProposal, saveProposal, undoAny } from '../lib/skillproposals.js';
 import { saveLearnedSkill } from '../lib/learnskill.js';
 import { hasOmniRouteKey, saveOmniRouteKey } from '../lib/omniroute.js';
 import { buildProviderList } from '../lib/providerlist.js';
@@ -511,25 +512,40 @@ export function createAdminRoutes(ctx) {
     // POST /api/learning/journey/:id/undo     -> puts that store back as it was before the change
     // POST /api/learning/pending/:id/approve  -> saves a waiting memory change
     // DELETE /api/learning/pending/:id        -> drops it
+    // POST /api/learning/skills/:id/save      -> saves a skill suggestion ({ name?, description?, body? } from Edit)
+    // DELETE /api/learning/skills/:id         -> rejects it (the same idea is not suggested again)
     if (segments[0] === 'learning') {
       const dir = dataPath('learning');
+      const claudeHome = path.join(os.homedir(), '.claude');
+      const refreshSkills = () => scanSkills().catch((err) => console.error('Could not refresh skills index:', err.message));
       const fail = (err) => {
         if (!(err instanceof MemoryError)) throw err;
         sendJson(res, err.conflict ? 409 : 400, { error: err.message });
       };
       try {
         if (segments.length === 1 && req.method === 'GET') {
-          sendJson(res, 200, { entries: await journeyList(dir, { limit: 100 }), pending: await listPending(dir) });
+          sendJson(res, 200, { entries: await journeyList(dir, { limit: 100 }), pending: await listPending(dir), skills: await listSkillProposals(dir) });
         } else if (segments.length === 2 && segments[1] === 'review' && req.method === 'GET') {
           // GET /api/learning/review?chat=ID -> the newest background memory review of that chat, or null
           const chatId = new URL(req.url, 'http://localhost').searchParams.get('chat') ?? '';
           sendJson(res, 200, { review: learnReview?.status(chatId.slice(0, 100)) ?? null });
         } else if (segments.length === 4 && segments[1] === 'journey' && segments[3] === 'undo' && req.method === 'POST') {
-          sendJson(res, 200, await undoJourney(dir, segments[2]));
+          const out = await undoAny(dir, segments[2], { claudeHome });
+          if (out.undone) await refreshSkills();
+          sendJson(res, 200, out);
         } else if (segments.length === 4 && segments[1] === 'pending' && segments[3] === 'approve' && req.method === 'POST') {
           sendJson(res, 200, await approvePending(dir, segments[2]));
         } else if (segments.length === 3 && segments[1] === 'pending' && req.method === 'DELETE') {
           sendJson(res, 200, await rejectPending(dir, segments[2]));
+        } else if (segments.length === 4 && segments[1] === 'skills' && segments[3] === 'save' && req.method === 'POST') {
+          const body = await readJson(req);
+          const edits = {};
+          for (const k of ['name', 'description', 'body']) if (typeof body?.[k] === 'string') edits[k] = body[k];
+          const saved = await saveProposal(dir, segments[2], { claudeHome, edits });
+          await refreshSkills();
+          sendJson(res, 200, { ok: true, slug: saved.slug, journeyId: saved.journeyId });
+        } else if (segments.length === 3 && segments[1] === 'skills' && req.method === 'DELETE') {
+          sendJson(res, 200, await rejectProposal(dir, segments[2]));
         } else {
           sendJson(res, 404, { error: 'Not found' });
         }
