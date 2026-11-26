@@ -108,6 +108,8 @@ export function createComposer({
     $('thread').append(el('div', { className: 'journey-chat' }, journeyBox({ el, api, limit: 20, compact: true })));
     $('scroller').scrollTop = $('scroller').scrollHeight;
   }
+  // The "Canto learned 2 things · Undo" note under a reply opens the same list (public/learned-note.js).
+  addEventListener('canto:journey', () => showJourney());
 
   function closeSlash() { $('slash-menu').hidden = true; }
 

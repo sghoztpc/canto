@@ -91,7 +91,7 @@ export function createTurnRunner(ctx) {
     findSkill, enabledSkills, chatSkills,
     chatAgents, teamChains, roleCandidates, chatHasJob, routeTurn, runTool,
     modelContext, pickWorkers, runTeam,
-    autoState, armWait, clearWait, probeJobSources, jobFollowUp,
+    autoState, armWait, clearWait, probeJobSources, jobFollowUp, learnReview,
   } = ctx;
 
   const sessionMemCache = new Map();
@@ -727,6 +727,11 @@ export function createTurnRunner(ctx) {
         }
         void jobFollowUp(chat, { aborted: abort.signal.aborted, errored, auto: body.auto === true, toolCalls: turn.parts.filter((p) => p.t === 'tool' && !p.agent).length, usage: turn.usage, model: `${turn.provider}:${turn.model}` })
           .catch((err) => console.error('Job follow-up failed:', err.message));
+      }
+      // Every 10 user turns a free model looks back for memories, in the background (lib/learnreview.js).
+      // The reply is already shown; the page is only told a review started, so it can show the result.
+      if (learnReview && await learnReview.afterTurn({ chat, turn, unattended, auto: body.auto === true, retry: !!retry, jobChat, errored, aborted: abort.signal.aborted })) {
+        emit({ type: 'learning' });
       }
       res.end();
     }

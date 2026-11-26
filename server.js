@@ -15,6 +15,7 @@ import { codex, getCodexUsage } from './lib/codex.js';
 import { ConnectorManager, connectorSummary as summarizeConnectors } from './lib/connectors.js';
 import { createCooldowns, restLabel } from './lib/cooldowns.js';
 import { emptyProfile } from './lib/learner.js';
+import { createLearnReview } from './lib/learnreview.js';
 import { omniroute, setOmniRouteKeyFile, omniRouteAccess } from './lib/omniroute.js';
 import { appendPlaced, dropProvider, placeModels } from './lib/placement.js';
 import { ponytailSkills } from './lib/ponytail.js';
@@ -389,6 +390,11 @@ const { modelContext, pickWorkers, runTeam } = createTeamRunner({
   cooldowns, resting, save, dropDirOf, noteSource,
 });
 
+// Background memory review on free models only (lib/learnreview.js).
+const learnReview = createLearnReview({
+  dir: dataPath('learning'), getSettings: () => settings, providers, resting, cooldowns, modelContext, save,
+});
+
 const { chatMemory, composeSystem, runTurn } = createTurnRunner({
   ROOT, dataPath, themes, themeIds, MAX_RUNNING,
   getSettings: () => settings, getProjects: () => projects,
@@ -400,7 +406,7 @@ const { chatMemory, composeSystem, runTurn } = createTurnRunner({
   findSkill, enabledSkills, chatSkills,
   chatAgents, teamChains, roleCandidates, chatHasJob, routeTurn, runTool,
   modelContext, pickWorkers, runTeam,
-  autoState, armWait, clearWait, probeJobSources, jobFollowUp,
+  autoState, armWait, clearWait, probeJobSources, jobFollowUp, learnReview,
 });
 
 // ---------------------------------------------------------------- scheduled tasks
@@ -479,7 +485,7 @@ const handleAdminRoute = createAdminRoutes({
   save, saveSettings, saveJson, providers, apiStore, listsFull, registerApiProviders, forgetProvider,
   cooldowns, usage, usageView, attachments, artifacts, connectors, connectorSummary, summary,
   skillSummary, findSkill, scanSkills, claudeCodeFolders, chatAgents, taskSummary, runTask,
-  checkDeadModels, modelContext, judgeWithReviewers, startSignin,
+  checkDeadModels, modelContext, judgeWithReviewers, startSignin, learnReview,
 });
 
 const handleChatRoute = createChatRoutes({

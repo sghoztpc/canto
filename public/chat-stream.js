@@ -1,5 +1,6 @@
 // Attachments upload, SSE send/streaming loop, background chat polling, and Plan mode actions
 // extracted from public/app.js (Tier 3).
+import { watchLearning } from './learned-note.js';
 import { markdown } from './markdown.js';
 import { teamCard } from './teamcard.js';
 
@@ -183,6 +184,7 @@ export function createChatStream({
     let notice = null;
     let wire = null;
     let routed = null;
+    let learning = false; // A background memory review started after this turn (lib/learnreview.js).
     if (!state.chat) await newChat();
     const chat = state.chat;
 
@@ -415,6 +417,8 @@ export function createChatStream({
       } else if (event.type === 'notice') {
         notice = event.text;
         refreshJob();
+      } else if (event.type === 'learning') {
+        learning = true;
       } else if (event.type === 'retext') {
         if (textPart) { textPart.text = event.text; shown = Math.min(shown, event.text.length); paint(); }
       } else if (event.type === 'wire') {
@@ -482,6 +486,7 @@ export function createChatStream({
       refreshPanel();
       if (turnId) box.dataset.mid = turnId;
       box.append(modelTag(message), messageActions(message));
+      if (learning && turnId) watchLearning({ el, api, chatId: chat.id, turnId, box, message });
       if (!failure && state.chat === chat && chatMode() === 'plan' && parts.some((p) => p.t === 'text')) planActions(box);
     } else {
       box.remove();

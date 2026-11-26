@@ -1,5 +1,6 @@
 // Thread message rendering, tool cards, and approval prompts extracted from public/app.js (Tier 3).
 import { blockersCard } from './blockerscard.js';
+import { learnedNote } from './learned-note.js';
 import { prettyModel, effortLabel, effectiveEffort } from './controls.js';
 import { markdown } from './markdown.js';
 import { teamCard } from './teamcard.js';
@@ -466,6 +467,8 @@ export function createThreadView({
     }
     flushProcess();
     box.append(modelTag(message), messageActions(message));
+    const learned = message.learned ? learnedNote(el, message.learned) : null;
+    if (learned) box.append(learned);
     return box;
   }
 

@@ -31,7 +31,7 @@ export function createAdminRoutes(ctx) {
     save, saveSettings, saveJson, providers, apiStore, listsFull, registerApiProviders, forgetProvider,
     cooldowns, usage, usageView, attachments, artifacts, connectors, connectorSummary, summary,
     skillSummary, findSkill, scanSkills, claudeCodeFolders, chatAgents, taskSummary, runTask,
-    checkDeadModels, modelContext, judgeWithReviewers, startSignin,
+    checkDeadModels, modelContext, judgeWithReviewers, startSignin, learnReview,
   } = ctx;
 
   return async function handleAdminRoute(req, res, pathname, segments) {
@@ -520,6 +520,10 @@ export function createAdminRoutes(ctx) {
       try {
         if (segments.length === 1 && req.method === 'GET') {
           sendJson(res, 200, { entries: await journeyList(dir, { limit: 100 }), pending: await listPending(dir) });
+        } else if (segments.length === 2 && segments[1] === 'review' && req.method === 'GET') {
+          // GET /api/learning/review?chat=ID -> the newest background memory review of that chat, or null
+          const chatId = new URL(req.url, 'http://localhost').searchParams.get('chat') ?? '';
+          sendJson(res, 200, { review: learnReview?.status(chatId.slice(0, 100)) ?? null });
         } else if (segments.length === 4 && segments[1] === 'journey' && segments[3] === 'undo' && req.method === 'POST') {
           sendJson(res, 200, await undoJourney(dir, segments[2]));
         } else if (segments.length === 4 && segments[1] === 'pending' && segments[3] === 'approve' && req.method === 'POST') {
