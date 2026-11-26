@@ -91,7 +91,7 @@ export function createTurnRunner(ctx) {
     findSkill, enabledSkills, chatSkills,
     chatAgents, teamChains, roleCandidates, chatHasJob, routeTurn, runTool,
     modelContext, pickWorkers, runTeam,
-    autoState, armWait, clearWait, probeJobSources, jobFollowUp, learnReview,
+    autoState, armWait, clearWait, probeJobSources, jobFollowUp, learnReview, skillUsage = null,
   } = ctx;
 
   const sessionMemCache = new Map();
@@ -224,6 +224,8 @@ export function createTurnRunner(ctx) {
       chat.messages.push({ id: randomUUID(), at: Date.now(), role: 'user', ...(body.auto === true ? { auto: true } : {}), parts: [...files, ...(hasText ? [{ t: 'text', text, ...(display ? { display } : {}), ...(usedSkill ? { skill: usedSkill } : {}) }] : [])] });
       if (chat.messages.length === 1) chat.title = (hasText ? (display ?? text).trim().replace(/\s+/g, ' ') : files[0].name).slice(0, 42);
     }
+    const learnedSkill = usedSkill && !retry ? findSkill(usedSkill)?.learned : null;
+    if (learnedSkill) skillUsage?.note(learnedSkill, 'use'); // Counted a few seconds later, never during the turn.
     chat.provider = providerId;
     chat.model = model;
     chat.updated = Date.now();

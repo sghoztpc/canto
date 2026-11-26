@@ -49,7 +49,7 @@ export function createToolsAndAgents(ctx) {
   const {
     ROOT, dataPath, getSettings, pendingApprovals,
     save, providers, providerNames, connectors, cooldowns, resting, usage,
-    findSkill, findSkillsText, chatSkills,
+    findSkill, findSkillsText, chatSkills, skillUsage = null,
     dropDirOf, noteSource, outlineMissing,
   } = ctx;
 
@@ -229,7 +229,7 @@ export function createToolsAndAgents(ctx) {
         : isFindSkill
         ? findSkillsText(call.args?.query)
         : isUseSkill
-        ? await skillForModel(skill).catch((err) => { throw new ToolError(err.message); })
+        ? await skillForModel(skill).then((text) => { if (skill.learned) skillUsage?.note(skill.learned, 'use'); return text; }, (err) => { throw new ToolError(err.message); })
         : isSkillFile
         ? await readSkillFile(skill, call.args?.path).catch((err) => { throw new ToolError(err.message); })
         : isConnector

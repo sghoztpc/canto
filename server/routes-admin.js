@@ -12,6 +12,7 @@ import { cleanCrews } from '../lib/crew.js';
 import { emptyProfile, learnerSummary } from '../lib/learner.js';
 import { MemoryError, approvePending, journeyList, listPending, rejectPending } from '../lib/learnstore.js';
 import { listSkillProposals, rejectProposal, saveProposal, undoAny } from '../lib/skillproposals.js';
+import { listLearnedUsage, pinSkill, readCuratorState, recordCreated, restoreSkill } from '../lib/curator.js';
 import { saveLearnedSkill } from '../lib/learnskill.js';
 import { hasOmniRouteKey, saveOmniRouteKey } from '../lib/omniroute.js';
 import { buildProviderList } from '../lib/providerlist.js';
@@ -32,7 +33,7 @@ export function createAdminRoutes(ctx) {
     save, saveSettings, saveJson, providers, apiStore, listsFull, registerApiProviders, forgetProvider,
     cooldowns, usage, usageView, attachments, artifacts, connectors, connectorSummary, summary,
     skillSummary, findSkill, scanSkills, claudeCodeFolders, chatAgents, taskSummary, runTask,
-    checkDeadModels, modelContext, judgeWithReviewers, startSignin, learnReview,
+    checkDeadModels, modelContext, judgeWithReviewers, startSignin, learnReview, curator = null, skillUsage = null,
   } = ctx;
 
   return async function handleAdminRoute(req, res, pathname, segments) {
@@ -349,6 +350,8 @@ export function createAdminRoutes(ctx) {
           claudeHome: path.join(os.homedir(), '.claude'),
           agyPluginSkillsDir: agyTarget,
         });
+        // Made by /learn-skill, so the weekly tidy-up may look after it (lib/curator.js).
+        await recordCreated(dataPath('learning'), saved.slug, 'learn-skill').catch((err) => console.error('Skill usage not saved:', err.message));
         await scanSkills().catch((err) => console.error('Could not refresh skills index:', err.message));
         sendJson(res, 200, { ok: true, ...saved });
       } catch (err) {
@@ -514,17 +517,28 @@ export function createAdminRoutes(ctx) {
     // DELETE /api/learning/pending/:id        -> drops it
     // POST /api/learning/skills/:id/save      -> saves a skill suggestion ({ name?, description?, body? } from Edit)
     // DELETE /api/learning/skills/:id         -> rejects it (the same idea is not suggested again)
+    // POST /api/learning/learned/:name/pin    -> { pinned: true | false }; a pinned skill is never tidied
+    // POST /api/learning/learned/:name/restore -> an archived or stale learned skill is active again
+    // POST /api/learning/curator/run          -> runs the skill tidy-up now
     if (segments[0] === 'learning') {
       const dir = dataPath('learning');
       const claudeHome = path.join(os.homedir(), '.claude');
-      const refreshSkills = () => scanSkills().catch((err) => console.error('Could not refresh skills index:', err.message));
+      const refreshSkills = async () => {
+        await scanSkills().catch((err) => console.error('Could not refresh skills index:', err.message));
+        await skillUsage?.refresh().catch((err) => console.error('Could not read skill usage:', err.message));
+      };
       const fail = (err) => {
         if (!(err instanceof MemoryError)) throw err;
         sendJson(res, err.conflict ? 409 : 400, { error: err.message });
       };
       try {
         if (segments.length === 1 && req.method === 'GET') {
-          sendJson(res, 200, { entries: await journeyList(dir, { limit: 100 }), pending: await listPending(dir), skills: await listSkillProposals(dir) });
+          sendJson(res, 200, {
+            entries: await journeyList(dir, { limit: 100 }), pending: await listPending(dir), skills: await listSkillProposals(dir),
+            // The learned-skills list must never stop the rest of the page from loading.
+            learned: await listLearnedUsage(dir, { claudeHome }).catch((err) => { console.error('Learned skills not listed:', err.code ?? err.message); return []; }),
+            curator: await readCuratorState(dir).catch(() => null),
+          });
         } else if (segments.length === 2 && segments[1] === 'review' && req.method === 'GET') {
           // GET /api/learning/review?chat=ID -> the newest background memory review of that chat, or null
           const chatId = new URL(req.url, 'http://localhost').searchParams.get('chat') ?? '';
@@ -546,6 +560,17 @@ export function createAdminRoutes(ctx) {
           sendJson(res, 200, { ok: true, slug: saved.slug, journeyId: saved.journeyId });
         } else if (segments.length === 3 && segments[1] === 'skills' && req.method === 'DELETE') {
           sendJson(res, 200, await rejectProposal(dir, segments[2]));
+        } else if (segments.length === 4 && segments[1] === 'learned' && segments[3] === 'pin' && req.method === 'POST') {
+          const body = await readJson(req);
+          sendJson(res, 200, await pinSkill(dir, segments[2], body?.pinned === true, { claudeHome }));
+        } else if (segments.length === 4 && segments[1] === 'learned' && segments[3] === 'restore' && req.method === 'POST') {
+          const out = await restoreSkill(dir, segments[2], { claudeHome });
+          await refreshSkills();
+          sendJson(res, 200, out);
+        } else if (segments.length === 3 && segments[1] === 'curator' && segments[2] === 'run' && req.method === 'POST') {
+          if (!curator) throw new MemoryError('The skill tidy-up is not running.');
+          const out = await curator.run({ force: true });
+          sendJson(res, 200, { staled: out?.staled ?? [], archived: out?.archived ?? [], skipped: (out?.skipped ?? []).length });
         } else {
           sendJson(res, 404, { error: 'Not found' });
         }

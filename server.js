@@ -27,6 +27,7 @@ import { assignCommands, findClaudeSkills, searchSkills } from './lib/skills.js'
 import { loadPty, parseTerminalMessage, ptyProblem, startShell } from './lib/terminal.js';
 import { validateWorkspace } from './lib/tools.js';
 import { createUsageStore } from './lib/usage.js';
+import { createCurator, createUsageTracker } from './lib/curator.js';
 import { acceptWebSocket } from './lib/websocket.js';
 import { createJobRunner } from './server/job-runner.js';
 import { createAdminRoutes } from './server/routes-admin.js';
@@ -344,8 +345,13 @@ const MAX_RUNNING = 4;
 
 const enabledSkills = () => skills.items.filter((s) => skillGroups[s.group] !== false);
 
+// How often each learned skill is listed and used (lib/curator.js). Written a few seconds later, never during a turn.
+const skillUsage = createUsageTracker({ dir: dataPath('learning') });
+await skillUsage.refresh().catch((err) => console.error('Could not read skill usage:', err.message));
+
 function findSkillsText(query) {
-  const found = searchSkills(enabledSkills(), query);
+  const found = searchSkills(enabledSkills(), query, 8, { isStale: skillUsage.isStale });
+  skillUsage.note(found.map((s) => s.learned).filter(Boolean), 'view');
   if (!found.length) return 'No skill matches those words. Try other keywords, or carry on without a skill.';
   return `${found.map((s) => `- ${s.command}: ${s.description || s.name}${s.kind === 'command' ? ' (a command)' : ''}`).join('\n')}\n\nLoad one with use_skill {"skill": "COMMAND"}.`;
 }
@@ -365,7 +371,7 @@ const {
 } = createToolsAndAgents({
   ROOT, dataPath, getSettings: () => settings, pendingApprovals,
   save, providers, providerNames, connectors, cooldowns, resting, usage,
-  findSkill, findSkillsText, chatSkills,
+  findSkill, findSkillsText, chatSkills, skillUsage,
   dropDirOf: (...args) => dropDirOf(...args),
   noteSource: (...args) => noteSource(...args),
   outlineMissing: (...args) => outlineMissing(...args),
@@ -406,8 +412,17 @@ const { chatMemory, composeSystem, runTurn } = createTurnRunner({
   findSkill, enabledSkills, chatSkills,
   chatAgents, teamChains, roleCandidates, chatHasJob, routeTurn, runTool,
   modelContext, pickWorkers, runTeam,
-  autoState, armWait, clearWait, probeJobSources, jobFollowUp, learnReview,
+  autoState, armWait, clearWait, probeJobSources, jobFollowUp, learnReview, skillUsage,
 });
+
+// The weekly tidy-up of learned skills (lib/curator.js): after 2 h idle, never with Learning off.
+const curator = createCurator({
+  dir: dataPath('learning'), claudeHome: path.join(os.homedir(), '.claude'),
+  lastActivity: () => (runningTurns.size ? Date.now() : chats.reduce((t, c) => Math.max(t, Number(c.updated) || 0), 0)),
+  enabled: () => !!settings.learning,
+  onChange: async () => { await scanSkills(); await skillUsage.refresh(); },
+});
+curator.start();
 
 // ---------------------------------------------------------------- scheduled tasks
 
@@ -485,7 +500,7 @@ const handleAdminRoute = createAdminRoutes({
   save, saveSettings, saveJson, providers, apiStore, listsFull, registerApiProviders, forgetProvider,
   cooldowns, usage, usageView, attachments, artifacts, connectors, connectorSummary, summary,
   skillSummary, findSkill, scanSkills, claudeCodeFolders, chatAgents, taskSummary, runTask,
-  checkDeadModels, modelContext, judgeWithReviewers, startSignin, learnReview,
+  checkDeadModels, modelContext, judgeWithReviewers, startSignin, learnReview, curator, skillUsage,
 });
 
 const handleChatRoute = createChatRoutes({
