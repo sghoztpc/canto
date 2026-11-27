@@ -12,6 +12,7 @@ import { toModelMessages } from '../lib/markers.js';
 import { memorySummary } from '../lib/memory.js';
 import { MODES, CONTEXT_PRESETS } from '../lib/modes.js';
 import { SideError, runSide } from '../lib/sidechat.js';
+import { dropSpills, removeSpills, spillDirOf } from '../lib/spill.js';
 import { validateWorkspace, resolveInside, ToolError } from '../lib/tools.js';
 
 export function createChatRoutes(ctx) {
@@ -134,6 +135,7 @@ export function createChatRoutes(ctx) {
       chat.updated = Date.now();
       await save();
       await removeOrphanedFiles(removed);
+      await removeSpills(spillDirOf(dataPath('jobs'), chat.id), removed);
       return sendJson(res, 200, chat);
     }
 
@@ -146,6 +148,7 @@ export function createChatRoutes(ctx) {
       chat.updated = Date.now();
       await save();
       await removeOrphanedFiles(removed);
+      await removeSpills(spillDirOf(dataPath('jobs'), chat.id), removed);
       return sendJson(res, 200, chat);
     }
 
@@ -158,6 +161,7 @@ export function createChatRoutes(ctx) {
         id: randomUUID(), title: `${chat.title} (branch)`.slice(0, 80), updated: Date.now(), busy: false, pinned: false,
         mode: getSettings().defaultMode,
       });
+      dropSpills(branch.messages);
       delete branch.autoEdits;
       delete branch.verifyCmd;
       delete branch.side;

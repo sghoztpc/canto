@@ -24,6 +24,7 @@ import { listsFromSettings } from '../lib/reviewers.js';
 import { roleReady } from '../lib/roles.js';
 import { ROUTER_SYSTEM, answersQuestion, heuristic, manySources, parseRoute, routerMessage } from '../lib/router.js';
 import { readSkillFile, skillForModel } from '../lib/skills.js';
+import { readsSpill, spillDirOf, spillResult } from '../lib/spill.js';
 import { chainLabel, claudeLoad, deadEntries, resolveChain } from '../lib/team.js';
 import { READ_FILE_TOOLS, findingsDirOf } from '../lib/teamrun.js';
 import { execute, prepareCall, resolveInside, snapshot, ToolError, shellName } from '../lib/tools.js';
@@ -94,6 +95,11 @@ export function createToolsAndAgents(ctx) {
       return part;
     }
     await runCall(call, part, chat, workspace, turn, emit, signal, options);
+    // A long result is saved whole, so a later cut can point the model to it (lib/spill.js).
+    if (!options.sub && workspace?.length) {
+      const spillDir = spillDirOf(dataPath('jobs'), chat.id);
+      if (!readsSpill(spillDir, call.args)) await spillResult(spillDir, part);
+    }
     if (!options.sub && !call.error) await noteSource(chat, call, part, workspace).catch((err) => console.error('Could not record the source:', err.message));
     if (guard && !call.error) guard.after(call.name, call.args, turn.parts.filter((p) => p.t === 'tool' && !p.agent).length, part.status === 'ok');
     return part;
@@ -115,7 +121,7 @@ export function createToolsAndAgents(ctx) {
     const isDelegate = call.name === 'delegate';
     const isJob = call.name === 'job';
     const isMemory = call.name === 'memory';
-    const extraRoots = !sub && workspace && (READ_FILE_TOOLS.includes(call.name) || call.name === 'read_images') ? [findingsDirOf(dataPath('jobs'), chat.id), dropDirOf(chat.id)].filter(Boolean) : [];
+    const extraRoots = !sub && workspace && (READ_FILE_TOOLS.includes(call.name) || call.name === 'read_images') ? [findingsDirOf(dataPath('jobs'), chat.id), dropDirOf(chat.id), spillDirOf(dataPath('jobs'), chat.id)].filter(Boolean) : [];
     const readRoots = extraRoots.length ? [...workspace, ...extraRoots] : workspace;
     let prepared;
     let skill = null;
@@ -173,6 +179,10 @@ export function createToolsAndAgents(ctx) {
         prepared = await prepareCall(readRoots, call.name, call.args);
       }
       part.summary = sub ? `${sub.agent.name} · ${prepared.summary}` : prepared.summary;
+      // A call that always asks (a secret-looking file, a connector that changes things) is never
+      // saved to the spill folder: a copy there could be read later with no prompt.
+      // A subagent's report may quote a file it was allowed to read, so it is not saved either.
+      if (prepared.alwaysAsk || isDelegate) part.noSpill = true;
     } catch (err) {
       if (!(err instanceof ToolError)) throw err;
       emit({ type: 'tool_start', id: part.id, name: part.name, args: part.args, summary: part.summary, kind: 'read', approval: false });
